@@ -45,6 +45,9 @@ def _busy_jobs(name: str) -> list[str]:
     pending = [key for key in keys if _is_busy(st.session_state.get(key))]
     # FYERS daily indicators/R1 scans carry an access token in the worker.
     if name == "FYERS":
+        from . import position_alert_service
+        if position_alert_service.background_busy():
+            pending.append("background FYERS alert monitor")
         for key in ("fno_technical_job", "ccs_r1_today_job"):
             if _is_busy(st.session_state.get(key)):
                 pending.append(key)
@@ -52,6 +55,9 @@ def _busy_jobs(name: str) -> list[str]:
 
 
 def _request_cancel(name: str) -> None:
+    if name == "FYERS":
+        from . import position_alert_service
+        position_alert_service.stop_if_active()
     keys = (
         ("fno_straddle_job",)
         if name == "Dhan"
