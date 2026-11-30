@@ -514,11 +514,35 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
   .st-key-ccs_mobile_results .stMarkdown h3 { margin-bottom:4px !important; }
 }
 
+/* Pair native widget surfaces and foregrounds, including browser dark-mode defaults. */
+.stApp :is([data-testid="stTextInput"],[data-testid="stTextArea"],[data-testid="stNumberInput"])
+ :is([data-baseweb="input"],[data-baseweb="base-input"],[data-baseweb="textarea"],input,textarea) {
+  background:var(--surface2) !important; color:var(--text) !important;
+  -webkit-text-fill-color:var(--text) !important; border-color:var(--border) !important;
+}
+.stApp :is(input,textarea)::placeholder { -webkit-text-fill-color:var(--settings-muted) !important; }
+.stApp :is([data-testid="stExpander"],[data-testid="stPopoverBody"],[data-testid="stDialog"])
+ :is(details,summary) { background:var(--surface) !important; color:var(--text) !important; }
+.stApp .ccs-card-disclosure > summary,.stApp .ccs-card-detail-body {
+  background:var(--surface) !important; color:var(--text) !important;
+}
+.stApp [data-testid="stCode"] :is(pre,code) { background:var(--surface2) !important; color:var(--text) !important; }
+.stApp [data-testid="stCode"] button { background:var(--surface2) !important; color:var(--text) !important; }
+.stApp .st-key-ccs_ios_connect [data-testid="stLinkButton"] a {
+  min-height:52px; color:var(--text) !important; background:var(--surface2) !important;
+}
+.stApp .st-key-ccs_ios_connect [data-testid="stFormSubmitButton"] button {
+  min-height:52px; color:#fff !important; background:#174f3d !important;
+}
+.stApp .st-key-ccs_ios_connect [data-testid="stFormSubmitButton"] button p {
+  color:#fff !important;
+}
 """
+
 
 
 def apply_terminal_theme(dark: bool) -> None:
     palette = DARK if dark else LIGHT
     variables = ";".join(f"--{key}:{value}" for key, value in palette.items())
     # Only static trusted palette values and CSS are interpolated.
-    st.html(f"<style>:root{{{variables};color-scheme:{'dark' if dark else 'light'}}}{CSS}</style>")
+    st.html(f"<style>:root{{{variables};color-scheme:only {'dark' if dark else 'light'}}}{CSS}</style>")

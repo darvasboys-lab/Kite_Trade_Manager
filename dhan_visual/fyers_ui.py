@@ -83,6 +83,35 @@ def handle_fyers_local_return():
         return
     states = st.query_params.get_all("state")
     codes = st.query_params.get_all("auth_code")
+    allow = _local_callback_allowed() and broker_allowed("FYERS")
+    try:
+        copy_url = local_oauth.copy_return_url(states, codes, allow=allow)
+    except FyersDataError as exc:
+        st.query_params.clear()
+        st.error(str(exc))
+        st.stop()
+    if copy_url:
+        # Local-only handoff. Never send an authorization code to third-party scripts.
+        from html import escape
+        from streamlit.components.v1 import html
+        st.markdown("## FYERS authorization returned")
+        st.caption("Copy the return URL, then switch to your original CCS Home tab and paste it into the authorization bar.")
+        html("""<div style="font:16px system-ui;color:#20252c;background:#fff;border-radius:12px;padding:10px">
+<button id="copy" type="button" style="width:100%;min-height:56px;border:0;border-radius:12px;background:#174f3d;color:#fff;font:600 18px system-ui;cursor:pointer">Copy authorization URL</button>
+<textarea id="value" readonly aria-label="Authorization URL" style="width:100%;box-sizing:border-box;margin-top:10px;padding:8px;background:#f2f3f7;color:#20252c;border:1px solid #cdd3dc;border-radius:8px;font:13px system-ui" rows="3">""" + escape(copy_url) + """</textarea>
+<p id="status" role="status" style="font-size:14px;margin:8px 0">Return to the original CCS Home tab after copying.</p>
+<script>
+const field=document.getElementById('value'),status=document.getElementById('status');
+document.getElementById('copy').addEventListener('click',async()=>{
+ let ok=false;
+ try{await navigator.clipboard.writeText(field.value);ok=true}catch(e){
+ field.focus();field.select();field.setSelectionRange(0,field.value.length);
+ try{ok=document.execCommand('copy')}catch(e){}
+ }
+ status.textContent=ok?'Copied. Paste into the CCS Home authorization bar.':'URL selected. Use your phone’s Copy action.';
+});
+</script></div>""", height=220)
+        st.stop()
     st.query_params.clear()
     try:
         access, vault, secret = local_oauth.consume(
@@ -188,6 +217,7 @@ def render_fyers_settings():
                         vault.save_credentials(app_id, app_secret)
                         if changed:
                             local_oauth.cancel(st.session_state.pop("_fyers_local_state", None))
+                            local_oauth.cancel(st.session_state.pop("ccs_home_copy_state", None))
                             for key in ("_fyers_access", "_fyers_pending_app", "_fyers_pending_secret", "_fyers_oauth_state"):
                                 st.session_state.pop(key, None)
                         if changed:
@@ -200,6 +230,7 @@ def render_fyers_settings():
                     if st.button("Delete encrypted FYERS vault", key="fyers_mobile_delete"):
                         try:
                             local_oauth.cancel(st.session_state.pop("_fyers_local_state", None))
+                            local_oauth.cancel(st.session_state.pop("ccs_home_copy_state", None))
                             vault.forget()
                             for key in ("_fyers_mobile_vault", "_fyers_access", "_fyers_pending_app",
                                         "_fyers_pending_secret", "_fyers_oauth_state",
@@ -334,6 +365,7 @@ def render_fyers_settings():
             for key in ("fno_fyers_cash_snapshot", "fno_fyers_chain_snapshot"):
                 st.session_state.pop(key, None)
             local_oauth.cancel(st.session_state.pop("_fyers_local_state", None))
+            local_oauth.cancel(st.session_state.pop("ccs_home_copy_state", None))
             if windows:
                 forget_vault()
             elif vault:

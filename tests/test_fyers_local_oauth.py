@@ -59,5 +59,39 @@ class LocalOAuthTests(unittest.TestCase):
         with patch.object(oauth,"exchange_code",return_value="token"), patch.object(oauth,"fetch_cash_quotes",return_value={"TCS":object()}):
             self.assertEqual(oauth.consume([state],[CODE]),("token",vault,CREDS[1]))
 
+    def test_copy_return_is_local_state_bound_and_not_consumed_by_preview(self):
+        class Vault:
+            def credentials(self):
+                return CREDS
+        vault = Vault()
+        state, _ = oauth.prepare(CREDS, vault, copy_return=True)
+        with patch.object(oauth, "exchange_code", return_value="token") as exchange, patch.object(oauth, "fetch_cash_quotes", return_value={"TCS": object()}):
+            url = oauth.copy_return_url([state], [CODE])
+            self.assertEqual(parse_qs(urlsplit(url).query), {"auth_code": [CODE], "state": [state]})
+            self.assertIsNone(oauth.copy_return_url([state], [CODE], allow=False))
+            exchange.assert_not_called()
+            for invalid, expected in [(url, "wrong"), (url.replace("127.0.0.1", "evil.invalid"), state), (url + "&state=other", state)]:
+                with self.assertRaises(FyersDataError):
+                    oauth.consume_copy_url(invalid, expected)
+            with self.assertRaises(FyersDataError):
+                oauth.consume([state], [CODE])
+            exchange.assert_not_called()
+            self.assertEqual(oauth.consume_copy_url(url, state), ("token", vault, CREDS[1]))
+            with self.assertRaises(FyersDataError):
+                oauth.consume_copy_url(url, state)
+            exchange.assert_called_once()
+
+    def test_copy_mode_expiry_and_separation(self):
+        with patch.object(oauth, "monotonic", return_value=10):
+            state, _ = oauth.prepare(CREDS, copy_return=True)
+            url = oauth.copy_return_url([state], [CODE])
+            auto, _ = oauth.prepare(CREDS)
+            self.assertIsNone(oauth.copy_return_url([auto], [CODE]))
+        with patch.object(oauth, "monotonic", return_value=611), patch.object(oauth, "exchange_code") as exchange:
+            self.assertIsNone(oauth.copy_return_url([state], [CODE]))
+            with self.assertRaises(FyersDataError):
+                oauth.consume_copy_url(url, state)
+            exchange.assert_not_called()
+
 if __name__=="__main__":
     unittest.main()
