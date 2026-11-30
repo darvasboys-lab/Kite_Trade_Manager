@@ -49,6 +49,9 @@ else:
     render_single_broker_selector()
 from dhan_visual.fyers_ui import handle_fyers_local_return
 handle_fyers_local_return()
+from dhan_visual import gmail_trade_ui
+gmail_trade_ui.handle_return()
+gmail_trade_ui.scan_heartbeat()
 
 # Default is a genuine lazy workspace: only the selected page executes.
 # Legacy full-market tabs are available only by explicit opt-in for existing
@@ -91,6 +94,7 @@ if legacy:
             from dhan_visual.screener_ui import render_dhan_settings
             render_dhan_settings()
             render_settings()
+            gmail_trade_ui.settings()
 else:
     from dhan_visual.selective_scan import render_selective_home, render_selective_market
     from dhan_visual.broker_control import broker_allowed
@@ -148,6 +152,7 @@ else:
             from dhan_visual.screener_ui import render_dhan_settings
             render_dhan_settings()
             render_settings()
+            gmail_trade_ui.settings()
     else:
         manage = st.container()
 
@@ -158,6 +163,8 @@ if manage is not None:
     from dhan_visual.table_layout import dataframe_key
     from dhan_visual.payoff import current_expiry_payoff, expiry_breakevens, theoretical_today_payoff
     with manage:
+        gmail_trade_ui.render_notifications()
+        st.divider()
         st.info(
             "DEMO ONLY: Example positions and prices are simulated. "
             "Dhan market data, if connected, is read-only; no orders are placed."
