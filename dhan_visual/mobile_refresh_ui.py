@@ -9,7 +9,7 @@ from .ce_eod_remote import IST
 from .mobile_refresh import JOB, start
 from . import market_session
 from .mobile_cards import sort_ce5_rows
-from .mobile_refresh_policy import refresh_targets, merge_refresh, top_symbols
+from .mobile_refresh_policy import refresh_targets, merge_refresh
 from .workspace_ui import load_workspace, save_change
 from .fyers_ui import connected_fyers, _scope
 
@@ -305,5 +305,8 @@ def render_closed_home():
     render_saved_summary(saved, {}, status=market_session.CLOSED_MESSAGE,
                          metadata=(stamp, "Refresh paused · Mon–Fri, 09:00–15:30 IST"))
     with st.container(key="ccs_mobile_results"):
-        render_ios_saved_shortlist(saved)
+        render_ios_saved_shortlist(saved, show_all=bool(st.session_state.get("ccs_closed_show_all")))
+        if saved and not st.session_state.get("ccs_closed_show_all") and st.button("Show all saved stocks", key="ccs_closed_all", use_container_width=True):
+            st.session_state["ccs_closed_show_all"] = True
+            st.rerun()
     _closed_market_clock()
