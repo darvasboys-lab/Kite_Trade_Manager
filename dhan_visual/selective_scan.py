@@ -686,7 +686,10 @@ def render_ios_disconnected_home():
             st.button("Connection settings", key="ccs_ios_connect_settings",
                       use_container_width=True, disabled=bool(st.session_state.get(PENDING_KEY)),
                       on_click=lambda: st.session_state.update(ccs_selective_page="⚙ Settings"))
-    render_ios_saved_shortlist(saved, disconnected=True)
+    render_ios_saved_shortlist(saved, disconnected=True, show_all=bool(st.session_state.get("ccs_locked_show_all")))
+    if saved and not st.session_state.get("ccs_locked_show_all") and st.button("Show all saved stocks", key="ccs_locked_all", use_container_width=True):
+        st.session_state["ccs_locked_show_all"] = True
+        st.rerun()
 
 
 def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=None, show_all=False):
