@@ -20,7 +20,7 @@ from .technical_ui import attach_technical_columns
 from .r1_today import session_r1_cross
 from .tradingview_links import clickable_stock_frame, TRADINGVIEW_SYMBOL_DISPLAY, tradingview_chart_url
 from .mobile_cards import card_pages, card_value, phone_layout, sort_ce5_rows, card_disclosure
-from .table_layout import dataframe_key, autofit_column_config, autofit_enabled, click_autofit
+from .table_layout import dataframe_key, autofit_column_config, autofit_enabled, click_autofit, financial_column_config
 
 BATCH = 35
 BATCH_INTERVAL_SECONDS = 60.0
@@ -347,7 +347,7 @@ def _display(frame, *, market=False, futures=False, strategy_context=None, force
                          on_select=partial(_strategy_cell_callback, key, raw_frame,
                                            entries, expiry, snapshot_key, scan_day))
     st.dataframe(frame, hide_index=True, use_container_width=True, height=520,
-                 key=key, column_config=autofit_column_config(config, autofit_enabled(st.session_state)),
+                 key=key, column_config=autofit_column_config(financial_column_config(frame,config), autofit_enabled(st.session_state)),
                  **selection)
 
 
@@ -747,7 +747,7 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
                 quote_time = datetime.fromisoformat(stamp).astimezone(IST).strftime("%d %b %H:%M IST")
                 st.caption("Quotes · " + quote_time)
             st.html(card_disclosure(face, fields, tradingview_chart_url(symbol), note))
-            _mobile_card_actions(current, strategy_context, symbol, f"saved_{ident}", row, saved.get("expiry"))
+            _mobile_card_actions(current, strategy_context, symbol, f"saved_{ident}", row, saved.get("expiry") or saved.get("filters",{}).get("expiry"))
     st.download_button("Download shortlist CSV", full_frame.to_csv(index=False), "ccs-shortlist.csv", key="ccs_ios_saved_csv")
 
 
@@ -1059,7 +1059,7 @@ def render_selective_market():
     if not crossed.empty:
         crossed["R1 crossed at"] = crossed["Stock"].map(lambda s: snapshot["crosses"][s].first_bar_time)
         st.markdown("#### Crossed monthly R1 today")
-        st.dataframe(crossed, hide_index=True, use_container_width=True)
+        st.dataframe(crossed, hide_index=True, use_container_width=True,column_config=financial_column_config(crossed))
     st.caption(f"{len(snapshot['levels'])} daily histories cached · {len(snapshot['crosses'])} intraday checks · no background loading")
     _display(result, market=True)
     st.download_button("Download shortlist CSV", result.to_csv(index=False),
