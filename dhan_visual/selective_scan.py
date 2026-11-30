@@ -686,10 +686,13 @@ def render_ios_disconnected_home():
             st.button("Connection settings", key="ccs_ios_connect_settings",
                       use_container_width=True, disabled=bool(st.session_state.get(PENDING_KEY)),
                       on_click=lambda: st.session_state.update(ccs_selective_page="⚙ Settings"))
-    render_ios_saved_shortlist(saved, disconnected=True)
+    render_ios_saved_shortlist(saved, disconnected=True, show_all=bool(st.session_state.get("ccs_locked_show_all")))
+    if saved and not st.session_state.get("ccs_locked_show_all") and st.button("Show all saved stocks", key="ccs_locked_all", use_container_width=True):
+        st.session_state["ccs_locked_show_all"] = True
+        st.rerun()
 
 
-def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=None):
+def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=None, show_all=False):
     """Use the identical mobile card tree for cached and newly accepted data."""
     st.markdown("### Opportunities")
     if saved is None:
@@ -700,9 +703,18 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
     if not rows:
         st.caption("No opportunities match the accepted filters.")
         return
-    frame = sort_ce5_rows(pd.DataFrame(rows))
-    st.caption("Sorted by 5% OTM CE premium · highest first")
-    if strategy_context is not None:
+    from .mobile_refresh_policy import top_symbols
+    full_frame = sort_ce5_rows(pd.DataFrame(rows))
+    leaders = top_symbols(rows)
+    frame = full_frame if show_all else full_frame.loc[full_frame["Stock"].isin(leaders)]
+    if show_all:
+        st.caption("All saved opportunities · CE premium highest first")
+    else:
+        st.caption(f"Top 10 CE + top 10 ATM straddles · {len(frame)} unique stocks · CE premium highest first")
+    if frame.empty:
+        st.caption("No ranked premium quotes available.")
+        return
+    if strategy_context is not None and set(frame["Stock"]).issubset(strategy_context[0]):
         with st.expander("Display options"):
             view = st.radio("Results layout", ["Full table", "Mobile cards"], index=1,
                             key="ccs_unified_home_layout")
@@ -713,9 +725,7 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
                 # Keep the original interactive table, but only by explicit selection.
                 _display(frame, strategy_context=strategy_context, forced_view="Full table")
             return
-    limit = max(12, int(st.session_state.get("ccs_saved_card_limit",12)))
-    st.caption(f"Showing 1–{min(limit,len(frame))} of {len(frame)}")
-    for _, row in frame.iloc[:limit].iterrows():
+    for _, row in frame.iterrows():
         symbol = str(row["Stock"])
         ident = sha256(symbol.encode()).hexdigest()[:16]
         with st.container(border=True, key=f"ccs_ios_saved_card_{ident}"):
@@ -726,14 +736,15 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
             if not _card_snapshot_matches(current, strategy_context, symbol):
                 current = None
             face = _mobile_card_face(row, symbol, home=True, strike=strike)
-            fields = _mobile_card_fields(row, current, symbol)
-            note = "" if current is not None else "Saved quotes · accept a fresh scan to enable strategy actions."
+            fields = _mobile_card_fields(row.drop(labels=["quote_at"], errors="ignore"), current, symbol)
+            stamp = row.get("quote_at") or saved.get("saved_at")
+            note = "" if current is not None else "Cached quotes · refresh this stock before using live strategy actions."
+            if isinstance(stamp, str):
+                quote_time = datetime.fromisoformat(stamp).astimezone(IST).strftime("%d %b %H:%M IST")
+                st.caption("Quotes · " + quote_time)
             st.html(card_disclosure(face, fields, tradingview_chart_url(symbol), note))
             _mobile_card_actions(current, strategy_context, symbol, f"saved_{ident}")
-    if limit < len(frame) and st.button("Show more stocks", key="ccs_saved_more", use_container_width=True):
-        st.session_state["ccs_saved_card_limit"] = limit + 12
-        st.rerun()
-    st.download_button("Download shortlist CSV", frame.to_csv(index=False), "ccs-shortlist.csv", key="ccs_ios_saved_csv")
+    st.download_button("Download shortlist CSV", full_frame.to_csv(index=False), "ccs-shortlist.csv", key="ccs_ios_saved_csv")
 
 
 def render_selective_home():
