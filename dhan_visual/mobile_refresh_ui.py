@@ -8,7 +8,7 @@ import streamlit as st
 from .ce_eod_remote import IST
 from .mobile_refresh import JOB, start
 from . import market_session
-from .mobile_cards import sort_ce5_rows
+from .ce_ranking import rank_ce
 from .mobile_refresh_policy import refresh_targets, merge_refresh
 from .workspace_ui import load_workspace, save_change
 from .fyers_ui import connected_fyers, _scope
@@ -20,7 +20,7 @@ ERROR = "ccs_mobile_refresh_error"
 def payload_for(snapshot, frame):
     if not snapshot.get("complete") or snapshot.get("stopped"):
         raise ValueError("Cannot publish an incomplete snapshot.")
-    rows = json.loads(sort_ce5_rows(frame).to_json(orient="records"))
+    rows = json.loads(frame.to_json(orient="records"))
     for row in rows:
         symbol = row["Stock"]
         row["quote_at"] = snapshot["completed_at"]
@@ -41,7 +41,7 @@ def payload_for(snapshot, frame):
     return dict(saved_at=snapshot["completed_at"], full_scan_at=snapshot["completed_at"],
                 refresh_kind="full", complete=True,
                 filters={k:snapshot[k] for k in ("maximum","minimum","expiry","r1_filter")},
-                rows=rows)
+                rows=rank_ce(rows))
 
 
 
