@@ -61,6 +61,7 @@ function topCached(){
  return all.filter(r=>selected.has(r.Stock));
 }
 function filterCards(){
+ if(showAll)limit=rows().length;
  const list=(showAll||query.trim()?rows():topCached()).filter(r=>r.Stock.includes(query.trim().toUpperCase())&&(cap===Infinity||(Number.isFinite(r["Contract size (₹)"])&&r["Contract size (₹)"]<cap*100000))&&(floor===0||(Number.isFinite(r["5%+ OTM CE (%)"])&&r["5%+ OTM CE (%)"]>floor))), cards=document.getElementById("cards");
  cards.className=layout==="compact"?"compactList":"";
  cards.innerHTML=list.length?(layout==="compact"?'<div class="compactHeading"><span>STOCK</span><span>CE 5%</span><span>ATM</span></div>'+list.slice(0,limit).map(compactRow).join(""):list.slice(0,limit).map(card).join("")):'<div class="panel muted">No matching saved stocks.</div>';
@@ -109,5 +110,5 @@ window.addEventListener("focus",checkSaved);
 const saved=stored();if(saved?.data?.snapshot){data=saved.data;previous=saved.previous||null;offline=true;showStatus();render("home")}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 document.querySelector("nav").onclick=e=>{const b=e.target.closest("[data-page]");if(b)render(b.dataset.page)};
-view.onclick=e=>{const c=e.target.closest("[data-cap],[data-floor]");if(c){if(c.dataset.cap!==undefined)cap=Number(c.dataset.cap);else floor=Number(c.dataset.floor);limit=12;view.querySelectorAll("[data-cap],[data-floor]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.cap!==undefined?Number(b.dataset.cap)===cap:Number(b.dataset.floor)===floor)));filterCards();return}const d=e.target.closest("[data-details]");if(d){openSheet(d.dataset.details);return}const b=e.target.closest("[data-stock]");if(b){selected=b.dataset.stock;preset=b.dataset.preset||"Covered call";render("strategy")}};
+view.onclick=e=>{const c=e.target.closest("[data-cap],[data-floor]");if(c){if(c.dataset.cap!==undefined)cap=Number(c.dataset.cap);else floor=Number(c.dataset.floor);limit=showAll?rows().length:20;view.querySelectorAll("[data-cap],[data-floor]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.cap!==undefined?Number(b.dataset.cap)===cap:Number(b.dataset.floor)===floor)));filterCards();return}const d=e.target.closest("[data-details]");if(d){openSheet(d.dataset.details);return}const b=e.target.closest("[data-stock]");if(b){selected=b.dataset.stock;preset=b.dataset.preset||"Covered call";render("strategy")}};
 load();
