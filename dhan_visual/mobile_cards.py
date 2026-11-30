@@ -25,7 +25,7 @@ def card_value(value, column: str) -> str:
         return f"₹{n:,.2f}"
     if column == "Lot size":
         return f"{n:,.0f}"
-    return str(value)
+    return f"{n:,.2f}"
 
 
 
