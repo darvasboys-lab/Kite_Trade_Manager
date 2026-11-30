@@ -54,6 +54,7 @@ def saved_payoff(symbol, preset, accepted_stamp=None):
     hi = max(spot, strike)*1.25
     points = sorted({lo, hi, spot, strike, *[lo+(hi-lo)*i/60 for i in range(61)]})
     return dict(symbol=symbol, expiry=expiry, saved_at=snapshot["saved_at"],
+                quote_at=row.get("quote_at", snapshot["saved_at"]),
                 strike=strike, lot=lot, spot=spot, summary=result,
                 points=[[x,payoff(legs,x)] for x in points])
 
