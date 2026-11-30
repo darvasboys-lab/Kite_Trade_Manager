@@ -183,15 +183,15 @@ if manage is not None:
         )
         with st.expander("Edit strategy inputs",expanded=False):
             p1,p2,p3,p4=st.columns(4)
-            avg=p1.number_input("First MANUAL batch average (₹)",min_value=0.05,value=1000.0,step=1.0)
+            avg=p1.number_input("First MANUAL batch average (₹)",min_value=0.05,value=1000.0,step=1.0,format="%.2f")
             qty=p2.number_input("Manually owned shares",min_value=1,value=100,step=1)
-            strike=p3.number_input("Short CALL strike (₹)",min_value=0.05,value=1200.0,step=1.0)
+            strike=p3.number_input("Short CALL strike (₹)",min_value=0.05,value=1200.0,step=1.0,format="%.2f")
             contract=p4.number_input("Total short-call shares",min_value=1,value=500,step=1)
             q1,q2,q3,q4=st.columns(4)
             batches=q1.selectbox("Auto buying batches",options=list(range(1,21)),index=2)
-            premium=q2.number_input("Actual call credit (DEMO ₹)",min_value=0.01,value=10000.0,step=100.0)
+            premium=q2.number_input("Actual call credit (DEMO ₹)",min_value=0.01,value=10000.0,step=100.0,format="%.2f")
             tick=q3.number_input("Stock tick size (₹)",min_value=0.01,value=0.05,step=0.01,format="%.2f")
-            full_costs=q4.number_input("Expected total strategy costs (₹)",min_value=0.0,value=0.0,step=25.0)
+            full_costs=q4.number_input("Expected total strategy costs (₹)",min_value=0.0,value=0.0,step=25.0,format="%.2f")
 
         try:
             position=Position(Decimal(str(avg)),int(qty),Decimal(str(strike)),int(contract),Decimal(str(premium)),Decimal(str(tick)))
@@ -202,10 +202,10 @@ if manage is not None:
 
         with st.expander("Edit demo market prices and fill progress",expanded=False):
             a,b,c,d=st.columns(4)
-            spot=a.number_input("Stock BID / indicative spot (₹)",min_value=0.05,value=1100.0,step=1.0)
-            option_ask=b.number_input("Short call buyback ASK (₹ per share)",min_value=0.0,value=18.0,step=1.0)
+            spot=a.number_input("Stock BID / indicative spot (₹)",min_value=0.05,value=1100.0,step=1.0,format="%.2f")
+            option_ask=b.number_input("Short call buyback ASK (₹ per share)",min_value=0.0,value=18.0,step=1.0,format="%.2f")
             done=c.slider("Simulated completed auto batches",min_value=0,max_value=len(pv.stages),value=0)
-            exit_cost=d.number_input("Costs to close NOW (₹)",min_value=0.0,value=0.0,step=25.0)
+            exit_cost=d.number_input("Costs to close NOW (₹)",min_value=0.0,value=0.0,step=25.0,format="%.2f")
 
         shares, invested=exposure_after_fills(position,pv,done)
         closeout=current_closeout(position,pv,done,spot,option_ask,exit_cost)
@@ -215,9 +215,9 @@ if manage is not None:
         be=expiry_breakevens(position,pv,done,full_costs)
 
         a,b,c,d=st.columns(4)
-        a.metric("Current closeout P&L · DEMO",f"₹{closeout:,.0f}",help="Simulated stock BID and option buyback ASK after current shares' assumed fills and closeout costs")
-        b.metric("Conditional capped payoff",f"₹{pv.projected_profit_at_strike:,.0f}",help="Only if all remaining shares fill at planned prices and call payoff is assessed at expiry")
-        c.metric("50% booking target",f"₹{target:,.0f}")
+        a.metric("Current closeout P&L · DEMO",f"₹{closeout:,.2f}",help="Simulated stock BID and option buyback ASK after current shares' assumed fills and closeout costs")
+        b.metric("Conditional capped payoff",f"₹{pv.projected_profit_at_strike:,.2f}",help="Only if all remaining shares fill at planned prices and call payoff is assessed at expiry")
+        c.metric("50% booking target",f"₹{target:,.2f}")
         d.metric("Shares / contract",f"{shares:,} / {contract:,}")
 
         payoff_tab, stage_tab, details_tab = st.tabs(["▤ Payoff Graph", "▦ Buy Stages", "☷ Position Details"])
@@ -278,7 +278,7 @@ if manage is not None:
             chart.add_trace(go.Scatter(
                 x=xs,y=chosen,mode="lines",line=dict(color=accent,width=3.7),
                 name="Planned (if all buys fill)" if planned_view else "Shares owned now",
-                hovertemplate="Stock price ₹%{x:,.2f}<br>Expiry P&L ₹%{y:,.0f}<extra></extra>"))
+                hovertemplate="Stock price ₹%{x:,.2f}<br>Expiry P&L ₹%{y:,.2f}<extra></extra>"))
             if show_both:
                 other=actual if planned_view else planned
                 chart.add_trace(go.Scatter(
@@ -286,14 +286,14 @@ if manage is not None:
                         color="#2169c9" if planned_view else "#18846a",
                         width=2.1,dash="dash"),
                     name="Current expiry" if planned_view else "Planned expiry (conditional)",
-                    hovertemplate="Stock price ₹%{x:,.2f}<br>Expiry P&L ₹%{y:,.0f}<extra></extra>"))
+                    hovertemplate="Stock price ₹%{x:,.2f}<br>Expiry P&L ₹%{y:,.2f}<extra></extra>"))
             if show_today:
                 modeled=[float(theoretical_today_payoff(position,pv,done,max(x,.01),iv,dte)) for x in xs]
                 chart.add_trace(go.Scatter(
                     x=xs,y=modeled,mode="lines",
                     line=dict(color="#ac6f31",width=1.8,dash="dot"),
                     name="Theoretical today",
-                    hovertemplate="Stock ₹%{x:,.2f}<br>Model P&L ₹%{y:,.0f}<extra></extra>"))
+                    hovertemplate="Stock ₹%{x:,.2f}<br>Model P&L ₹%{y:,.2f}<extra></extra>"))
 
             chart.add_hline(y=0,line_color="#a0adbd",line_width=1.1)
             chart.add_vline(x=float(spot),line_color="#4a93dc",line_dash="dot")
@@ -312,8 +312,8 @@ if manage is not None:
                 hovermode="x unified",
             )
             grid = "#34404e" if st.session_state.get("ccs_dark_mode") else "#edf0f5"
-            chart.update_xaxes(gridcolor=grid,zeroline=False)
-            chart.update_yaxes(gridcolor=grid,zeroline=False,tickformat=",")
+            chart.update_xaxes(gridcolor=grid,zeroline=False,tickformat=",.2f",hoverformat=",.2f")
+            chart.update_yaxes(gridcolor=grid,zeroline=False,tickformat=",.2f",hoverformat=",.2f")
             st.plotly_chart(chart,use_container_width=True)
             st.caption(
                 f"Spot ₹{spot:,.2f} (blue marker) · Short call strike ₹{strike:,.2f} "
@@ -333,7 +333,7 @@ if manage is not None:
             a.metric("Original average",f"₹{avg:,.2f}")
             b.metric("Final trigger",f"₹{pv.final_trigger:,.2f}")
             c.metric("Price interval",f"₹{pv.price_interval:,.2f}")
-            d.metric("Remaining planned cash",f"₹{future_cash:,.0f}")
+            d.metric("Remaining planned cash",f"₹{future_cash:,.2f}")
             staged=[{"Batch":"First · MANUAL","Trigger":"—","Avg / target (₹)":f"{avg:,.2f}","Shares":qty,"Estimated cost (₹)":f"{avg*qty:,.2f}","Status":"Manual first buy (demo)"}]
             for s in pv.stages:
                 staged.append({"Batch":f"Automatic {s.index}","Trigger":f"₹{s.trigger:,.2f}","Avg / target (₹)":f"{s.trigger:,.2f}","Shares":s.shares,"Estimated cost (₹)":f"{s.trigger*s.shares:,.2f}","Status":"Filled (demo)" if s.index<=done else "Pending (demo)"})
@@ -341,18 +341,18 @@ if manage is not None:
                 staged, hide_index=True, use_container_width=True,
                 key=dataframe_key("ccs_covered_call_stages", st.session_state),
             )
-            st.progress(min(shares/contract,1.0),text=f"Simulated coverage {shares}/{contract} shares ({shares/contract:.0%})")
+            st.progress(min(shares/contract,1.0),text=f"Simulated coverage {shares}/{contract} shares ({shares/contract:.2%})")
             st.warning("A price trigger is NOT a guarantee that the order fills. Production activation requires Dhan order/holding reconciliation, risk checks and duplicate-buy protection.")
 
         with details_tab:
             st.markdown("### Position economics")
             r1,r2,r3=st.columns(3)
-            r1.metric("Initial manual equity cost",f"₹{pv.initial_cost:,.0f}")
-            r2.metric("Simulated equity invested",f"₹{invested:,.0f}")
-            r3.metric("Projected total equity cost",f"₹{pv.projected_all_in_cost:,.0f}")
+            r1.metric("Initial manual equity cost",f"₹{pv.initial_cost:,.2f}")
+            r2.metric("Simulated equity invested",f"₹{invested:,.2f}")
+            r3.metric("Projected total equity cost",f"₹{pv.projected_all_in_cost:,.2f}")
             r4,r5,r6=st.columns(3)
-            r4.metric("Call premium credit",f"₹{premium:,.0f}")
-            r5.metric("Input short-call buyback",f"₹{option_ask*contract:,.0f}")
+            r4.metric("Call premium credit",f"₹{premium:,.2f}")
+            r5.metric("Input short-call buyback",f"₹{option_ask*contract:,.2f}")
             r6.metric("Current expiry breakevens",", ".join(f"₹{v:,.2f}" for v in be.current_expiry) or "None in range")
             st.markdown("**Conditional fully covered expiry breakeven:** " + (", ".join(f"₹{v:,.2f}" for v in be.planned_expiry) or "No positive breakeven below strike"))
             st.warning("The partially uncovered short-call exposure can have substantial downside and upside risk. The conditional profit cap only applies if all required shares actually fill. Profit target is an advisory; no closing order is ever sent.")
