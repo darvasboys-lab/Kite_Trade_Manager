@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native Termux notification bridge. Stdlib only; no FYERS/Gmail credentials."""
 import argparse
+from contextlib import closing
 import datetime
 import os
 from pathlib import Path
@@ -28,7 +29,7 @@ def dispatch(path,command,*,now=None,send=subprocess.run):
     now=time.time() if now is None else now
     if not Path(path).is_file():
         return "Waiting for CCS position database"
-    with sqlite3.connect(path,timeout=10) as con:
+    with closing(sqlite3.connect(path,timeout=10)) as con, con:
         con.row_factory=sqlite3.Row
         try:
             con.execute("BEGIN IMMEDIATE")
@@ -69,7 +70,14 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db",required=True,type=Path)
     parser.add_argument("--once",action="store_true")
+    parser.add_argument("--stop",action="store_true")
     args=parser.parse_args()
+    marker=args.db.with_suffix(".android.stop")
+    if args.stop:
+        marker.parent.mkdir(parents=True,exist_ok=True)
+        marker.touch(mode=0o600)
+        print("Android bridge stop requested.")
+        return
     command=shutil.which("termux-notification")
     if not command:
         parser.error("Install termux-api in native Termux, not Debian.")
@@ -83,8 +91,9 @@ def main():
         except BlockingIOError:
             print("CCS Android bridge already running.")
             return
+        marker.unlink(missing_ok=True)
         last=None
-        while True:
+        while not marker.exists():
             state=dispatch(args.db,command)
             if state!=last:
                 print(state,flush=True)
