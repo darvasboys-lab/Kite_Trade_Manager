@@ -216,6 +216,8 @@ def render_fyers_settings():
                         changed = (validate_app_id(app_id), _valid_secret(app_secret)) != vault.credentials()
                         vault.save_credentials(app_id, app_secret)
                         if changed:
+                            from .position_alert_service import stop_if_active
+                            stop_if_active()
                             local_oauth.cancel(st.session_state.pop("_fyers_local_state", None))
                             local_oauth.cancel(st.session_state.pop("ccs_home_copy_state", None))
                             for key in ("_fyers_access", "_fyers_pending_app", "_fyers_pending_secret", "_fyers_oauth_state"):
@@ -231,6 +233,8 @@ def render_fyers_settings():
                         try:
                             local_oauth.cancel(st.session_state.pop("_fyers_local_state", None))
                             local_oauth.cancel(st.session_state.pop("ccs_home_copy_state", None))
+                            from .position_alert_service import stop_if_active
+                            stop_if_active()
                             vault.forget()
                             for key in ("_fyers_mobile_vault", "_fyers_access", "_fyers_pending_app",
                                         "_fyers_pending_secret", "_fyers_oauth_state",
@@ -353,6 +357,8 @@ def render_fyers_settings():
                      key="fyers_remove_connection",
                      help="Stops local FYERS scanning and forgets the saved "
                           "credentials. Existing broker-issued tokens are not revoked."):
+            from .position_alert_service import stop_if_active
+            stop_if_active()
             refresh = st.session_state.get("ccs_mobile_refresh_job") or {}
             if refresh.get("cancel"):
                 refresh["cancel"].set()
