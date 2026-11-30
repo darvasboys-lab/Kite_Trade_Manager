@@ -59,6 +59,18 @@ def request_stop(path=None):
         con.execute("UPDATE monitor_control SET enabled=0 WHERE id=1")
 
 
+def stop_if_active():
+    if os.name=="posix" and ledger.location().exists():
+        request_stop()
+
+
+def background_busy():
+    if os.name!="posix" or not ledger.location().exists():
+        return False
+    with guard() as free:
+        return not free
+
+
 def report(state,detail="",path=None):
     with ledger.db(path) as con:
         con.execute("INSERT OR REPLACE INTO monitor_status VALUES(1,?,?,?)",
@@ -71,7 +83,7 @@ def status(path=None):
     with guard(path) as free:
         running=not free
     result=dict(row) if row else dict(state="Not started",stamp="",detail="")
-    result["running"]=running
+    result["running"]=running and bool(control(path)[1])
     return result
 
 
