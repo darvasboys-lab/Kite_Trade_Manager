@@ -3,7 +3,7 @@ import shutil
 import subprocess
 import time
 import sqlite3
-from datetime import datetime
+from datetime import datetime, time as clock_time
 import streamlit as st
 from . import current_positions as ledger, gmail_trade_ui as gmail, market_session
 from .fyers_ui import connected_fyers
@@ -40,7 +40,8 @@ def deliver(a):
 
 @st.fragment(run_every="60s")
 def heartbeat():
-    if not market_session.is_refresh_open() or time.monotonic()-st.session_state.get(LAST,-60)<60:
+    if (not market_session.is_refresh_open() or datetime.now(IST).time()<clock_time(9,15)
+            or time.monotonic()-st.session_state.get(LAST,-60)<60):
         return
     access=connected_fyers()
     if not access:
@@ -86,8 +87,9 @@ def home_shortcut():
         label+=f" · {pending} Gmail to review"
     if unread:
         label+=f" · {unread} alerts"
-    st.button(label,key="ccs_positions_home",use_container_width=True,
-              on_click=lambda:st.session_state.update(ccs_selective_page=PAGE,ccs_positions_section="Current positions"))
+    if st.button(label,key="ccs_positions_home",use_container_width=True,
+                 on_click=lambda:st.session_state.update(ccs_selective_page=PAGE,ccs_positions_section="Current positions")):
+        st.rerun(scope="app")
 
 
 def inputs(key):
