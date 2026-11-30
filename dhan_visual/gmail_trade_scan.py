@@ -181,7 +181,7 @@ def candidate(message,cutoff):
             "status":"Review required"}
 
 
-def scan(vault,seen=(),limit=100):
+def scan(vault,seen=(),limit=100,checked_ids=None):
     cutoff=vault.data.get("cutoff")
     if type(cutoff) is not int:
         raise GmailError("Confirm manual opening positions and set the scan start first.")
@@ -209,6 +209,8 @@ def scan(vault,seen=(),limit=100):
             if row:
                 items.append(row)
             known.add(mid)
+            if checked_ids is not None:
+                checked_ids.add(mid)
         page=result.get("nextPageToken")
         if not page:
             return items,False
