@@ -12,6 +12,7 @@ ROWS="ccs_gmail_candidates"
 LAST="ccs_gmail_last_scan"
 ERROR="ccs_gmail_error"
 MORE="ccs_gmail_more"
+SEEN="ccs_gmail_seen"
 
 
 def handle_return():
@@ -32,7 +33,7 @@ def handle_return():
 
 
 def _clear_scan():
-    for key in (ROWS,LAST,ERROR,MORE):
+    for key in (ROWS,LAST,ERROR,MORE,SEEN):
         st.session_state.pop(key,None)
 
 
@@ -44,7 +45,9 @@ def _scan():
     state[LAST]=time.monotonic()
     try:
         old=state.get(ROWS,{})
-        rows,more=gmail.scan(vault,old,limit=20)
+        checked=set(state.get(SEEN,()))
+        rows,more=gmail.scan(vault,checked,limit=20,checked_ids=checked)
+        state[SEEN]=checked
         state[ROWS]={**old,**{r["id"]:r for r in rows}}
         state[MORE]=more
         state.pop(ERROR,None)
