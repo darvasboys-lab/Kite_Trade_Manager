@@ -92,14 +92,16 @@ def home_shortcut():
         st.rerun(scope="app")
 
 
-def inputs(key):
-    sym=st.text_input("NSE stock symbol",key=key+"_symbol").strip().upper()
-    kind=st.selectbox("Instrument",["Equity","CE","PE","Futures"],key=key+"_kind")
-    expiry=st.text_input("Expiry month (e.g. DEC-26); blank for equity",key=key+"_expiry").strip().upper()
-    strike=st.number_input("Strike (0 for equity/futures)",min_value=0.,step=1.,key=key+"_strike")
-    side=st.radio("Side",["Buy","Sell"],horizontal=True,key=key+"_side")
-    qty=st.number_input("Executed quantity (units, not lots)",min_value=1,step=1,key=key+"_qty")
-    price=st.number_input("Average execution price (₹ per unit)",min_value=0.01,step=1.,key=key+"_price")
+def inputs(key, draft=None):
+    draft=draft or {}
+    kinds=["Equity","CE","PE","Futures"]
+    sym=st.text_input("NSE stock symbol",value=draft.get("symbol",""),key=key+"_symbol").strip().upper()
+    kind=st.selectbox("Instrument",kinds,index=kinds.index(draft.get("kind","Equity")),key=key+"_kind")
+    expiry=st.text_input("Expiry month (e.g. DEC-26); blank for equity",value=draft.get("expiry",""),key=key+"_expiry").strip().upper()
+    strike=st.number_input("Strike (0 for equity/futures)",min_value=0.,value=float(draft.get("strike",0)),step=1.,key=key+"_strike")
+    side=st.radio("Side",["Buy","Sell"],index=int(draft.get("side")=="Sell"),horizontal=True,key=key+"_side")
+    qty=st.number_input("Executed quantity (units, not lots)",min_value=1,value=int(draft.get("qty",1)),step=1,key=key+"_qty")
+    price=st.number_input("Average execution price (₹ per unit)",min_value=0.01,value=float(draft.get("price",.01)),step=1.,key=key+"_price")
     return sym,kind,expiry,strike,side,int(qty),price
 
 
@@ -128,21 +130,40 @@ def review_gmail():
     st.text(row["subject"])
     st.caption(row["date"]+" · "+row["sender"])
     st.text(row["preview"])
+    body_key="ccs_review_notification_body"
+    cached=st.session_state.get(body_key,{})
+    if st.button("Read full email",key="ccs_read_"+mid):
+        try:
+            cached={"id":account+":"+mid,"text":gmail.gmail.read_notification(vault,mid)}
+            st.session_state[body_key]=cached
+        except (gmail.gmail.GmailError,OSError,ValueError):
+            st.error("Could not load the full notification.")
+    full=cached.get("id")==account+":"+mid
+    if full:
+        st.text(cached["text"])
+    draft=ledger.draft_from_text(cached["text"] if full else row["preview"])
+    if draft:
+        st.success("Execution details detected · review and confirm before merging.")
+    else:
+        st.caption("No unambiguous execution fields detected. Verify and enter the details manually.")
     st.caption("Verify a completed execution in Kite or the contract note. Enter its exact execution reference and details; order acknowledgements and multi-fill notes are not imported automatically.")
-    with st.form("ccs_merge_"+mid):
+    form_key="ccs_merge_"+mid+("_full" if full else "")
+    with st.form(form_key):
         reference=st.text_input("Verified execution reference (date:exchange:trade ID)")
-        values=inputs("merge_"+mid)
+        values=inputs(form_key,draft)
         verified=st.checkbox("I verified this execution, it occurred after the opening baseline and is not already included in positions.")
         if st.form_submit_button("Merge into positions",type="primary",use_container_width=True):
             try:
                 if not verified:
                     raise ValueError("Confirm the executed trade first.")
                 ledger.merge_email(account,mid,reference,*values)
+                st.session_state.pop(body_key,None)
                 st.rerun()
             except (ValueError,sqlite3.Error,OSError) as exc:
                 st.error(str(exc))
     if st.button("Ignore notification",key="ccs_ignore_"+mid):
         ledger.dismiss(account,mid)
+        st.session_state.pop(body_key,None)
         st.rerun()
 
 
