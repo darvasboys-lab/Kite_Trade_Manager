@@ -307,10 +307,10 @@ def alert_settings(rows):
                     st.success("Notification preferences saved.")
         else:
             with st.form("ccs_plan_"+sym):
-                anchor=st.number_input("First batch average (fixed ₹)",min_value=.01,value=float(p.get("anchor",avg)))
+                anchor=st.number_input("First batch average (fixed ₹)",min_value=.01,value=float(p.get("anchor",avg)),format="%.2f")
                 batch=st.number_input("Shares per batch",min_value=1,value=int(p.get("batch",ledger.equity_qty(rows,sym))))
                 maximum=st.number_input("Total planned batches (including first)",min_value=2,max_value=20,value=int(p.get("max_batches",5)))
-                step=st.number_input("Price step (%)",min_value=.1,max_value=5.,value=float(p.get("step",1.)),step=.1)
+                step=st.number_input("Price step (%)",min_value=.1,max_value=5.,value=float(p.get("step",1.)),step=.1,format="%.2f")
                 enabled=st.checkbox("Enable price alerts",value=bool(p.get("enabled",0)))
                 if st.form_submit_button("Save alert plan",use_container_width=True):
                     try:
@@ -318,7 +318,7 @@ def alert_settings(rows):
                         st.success("Alert plan saved.")
                     except (ValueError,sqlite3.Error,OSError) as exc:
                         st.error(str(exc))
-        st.caption("Add at first average +1 step, +2 steps, etc.; reduce at −1 step, −2 steps, etc. Changing the plan creates a new alert ladder.")
+        st.caption("Fixed targets use first average +1 step, +2 steps, etc. Strike-based targets use the saved ladder. Reductions use the first average minus successive steps.")
     else:
         st.caption("Add a confirmed equity holding first.")
     st.subheader("Background monitoring")
