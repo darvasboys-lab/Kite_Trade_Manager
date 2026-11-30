@@ -52,6 +52,8 @@ handle_fyers_local_return()
 from dhan_visual import gmail_trade_ui
 gmail_trade_ui.handle_return()
 gmail_trade_ui.scan_heartbeat()
+from dhan_visual import current_positions_ui
+current_positions_ui.heartbeat()
 
 # Default is a genuine lazy workspace: only the selected page executes.
 # Legacy full-market tabs are available only by explicit opt-in for existing
@@ -138,6 +140,7 @@ else:
         st.markdown(f'<div class="ccs-ios-status"><span class="ccs-ios-dot {state}"></span>'
                     f'{broker} · {status}</div>', unsafe_allow_html=True)
     if page == "◎ OTM CE Home":
+        current_positions_ui.home_shortcut()
         render_selective_home()
     elif page == "⌕ Market Screener":
         render_selective_market()
@@ -155,6 +158,14 @@ else:
             gmail_trade_ui.settings()
     else:
         manage = st.container()
+
+if manage is not None:
+    with manage:
+        section = st.radio("Manage Trade", ["Strategy planning", "Current positions"], horizontal=True,
+                           key="ccs_positions_section", label_visibility="collapsed")
+        if section == "Current positions":
+            current_positions_ui.render()
+            manage = None
 
 if manage is not None:
     from decimal import Decimal
