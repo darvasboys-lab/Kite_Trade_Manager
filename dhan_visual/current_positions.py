@@ -3,7 +3,7 @@ import sqlite3
 import math
 import re
 from contextlib import contextmanager
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone
 from pathlib import Path
 from .workspace_store import location as workspace_location
 from .stock_strategy import Leg
@@ -199,7 +199,7 @@ def evaluate(prices,path=None):
                 amount=batch
             else:
                 stage=previous["stage"]+1 if previous else 1
-                if stage>=p["max_batches"]:
+                if stage>p["max_batches"] or p["anchor"]*(1-stage*p["step"]/100)<=0:
                     continue
                 trigger=p["anchor"]*(1-stage*p["step"]/100)
                 if spot-1e-9>trigger:
@@ -222,3 +222,14 @@ def alerts(path=None):
 def acknowledge(alert_id,path=None):
     with db(path) as con:
         con.execute("UPDATE alerts SET reviewed=1 WHERE id=?",(alert_id,))
+
+
+def native_enabled(path=None):
+    with db(path) as con:
+        row=con.execute("SELECT value FROM settings WHERE key='native_notifications'").fetchone()
+        return bool(row and row[0]=="1")
+
+
+def set_native_enabled(enabled,path=None):
+    with db(path) as con:
+        con.execute("INSERT OR REPLACE INTO settings VALUES('native_notifications',?)",("1" if enabled else "0",))
