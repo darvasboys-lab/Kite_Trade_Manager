@@ -173,11 +173,15 @@ def coverage_warning(rows,symbol,qty_after):
     return short>max(0,qty_after)
 
 
-def evaluate(prices,path=None):
+def evaluate(prices,path=None,*,monitor_generation=None):
     """One next add or reduction per symbol. Advance only after confirmed quantity changes."""
     output=[]
     with db(path) as con:
         con.execute("BEGIN IMMEDIATE")
+        if monitor_generation is not None:
+            control=con.execute("SELECT generation,enabled FROM monitor_control WHERE id=1").fetchone()
+            if not control or tuple(control)!=(monitor_generation,1):
+                return []
         rows=_positions(con)
         for p in con.execute("SELECT * FROM plans WHERE enabled=1").fetchall():
             sym=p["symbol"]
@@ -244,6 +248,8 @@ def native_enabled(path=None):
 def set_native_enabled(enabled,path=None):
     with db(path) as con:
         con.execute("INSERT OR REPLACE INTO settings VALUES('native_notifications',?)",("1" if enabled else "0",))
+        if not enabled:
+            con.execute("UPDATE alert_delivery SET state='cancelled' WHERE state='pending'")
 
 
 def draft_from_text(text):
@@ -271,3 +277,8 @@ def draft_from_text(text):
         return None
     return dict(symbol=symbol,kind=leg.kind,expiry=leg.expiry,strike=leg.strike,
                 side=leg.side,qty=leg.units,price=leg.price)
+
+
+def delivery_counts(path=None):
+    with db(path) as con:
+        return {r[0]:r[1] for r in con.execute("SELECT state,COUNT(*) FROM alert_delivery GROUP BY state")}
