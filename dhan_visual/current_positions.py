@@ -233,3 +233,30 @@ def native_enabled(path=None):
 def set_native_enabled(enabled,path=None):
     with db(path) as con:
         con.execute("INSERT OR REPLACE INTO settings VALUES('native_notifications',?)",("1" if enabled else "0",))
+
+
+def draft_from_text(text):
+    """Conservative draft from explicit, unique execution labels. Never auto-merge."""
+    if not isinstance(text,str) or len(text)>12000:
+        return None
+    def field(label,pattern):
+        matches=re.findall(r"(?im)(?:^|[;\n])\s*"+label+r"\s*:\s*("+pattern+r")\s*(?=$|[;\n])",text)
+        return matches[0].strip() if len(matches)==1 else None
+    symbol=field(r"(?:NSE )?Symbol",r"[A-Z0-9&._-]{1,40}")
+    kind=field("Instrument",r"Equity|Futures|CE|PE")
+    side=field("Side",r"Buy|Sell")
+    qty=field("Executed quantity",r"[0-9]+")
+    price=field(r"(?:Average )?execution price",r"(?:₹\s*)?[0-9]+(?:\.[0-9]+)?")
+    if not all((symbol,kind,side,qty,price)):
+        return None
+    kind={"equity":"Equity","futures":"Futures","ce":"CE","pe":"PE"}[kind.lower()]
+    expiry=field("Expiry",r"[A-Z]{3}-[0-9]{2}") if kind!="Equity" else ""
+    strike=field("Strike",r"[0-9]+(?:\.[0-9]+)?") if kind in ("CE","PE") else "0"
+    if expiry is None or strike is None:
+        return None
+    try:
+        symbol,leg=valid_fill(symbol,kind,expiry.upper(),float(strike),side.title(),int(qty),float(price.replace("₹","").strip()))
+    except (ValueError,TypeError):
+        return None
+    return dict(symbol=symbol,kind=leg.kind,expiry=leg.expiry,strike=leg.strike,
+                side=leg.side,qty=leg.units,price=leg.price)
