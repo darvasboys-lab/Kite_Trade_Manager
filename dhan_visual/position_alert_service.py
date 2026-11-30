@@ -84,6 +84,8 @@ def status(path=None):
         running=not free
     result=dict(row) if row else dict(state="Not started",stamp="",detail="")
     result["running"]=running and bool(control(path)[1])
+    if not running and result["state"] in ("Starting","Monitoring","Market closed","Quote check failed"):
+        result["state"]="Not running · restart required"
     return result
 
 
@@ -92,7 +94,7 @@ def open_for_alerts(now=None):
     return market_session.is_refresh_open(now) and now.astimezone(IST).time()>=clock_time(9,15)
 
 
-def monitor_once(access,*,path=None,fetch=fetch_cash_quotes,allowed=lambda:True):
+def monitor_once(access,*,path=None,fetch=fetch_cash_quotes,allowed=lambda:True,generation=None):
     if not allowed() or not open_for_alerts() or not access.valid():
         return {},[]
     rows=ledger.positions(path)
@@ -103,7 +105,7 @@ def monitor_once(access,*,path=None,fetch=fetch_cash_quotes,allowed=lambda:True)
     if not allowed() or not open_for_alerts() or not access.valid():
         return {},[]
     prices={s:float(q.price) for s,q in quotes.items() if s in symbols}
-    return prices,ledger.evaluate(prices,path)
+    return prices,ledger.evaluate(prices,path,monitor_generation=generation)
 
 
 def run(access,gen=None,path=None):
@@ -127,7 +129,7 @@ def run(access,gen=None,path=None):
                     report("Market closed","Waiting for continuous NSE trading",path)
                 else:
                     try:
-                        prices,alerts=monitor_once(access,path=path,allowed=allowed)
+                        prices,alerts=monitor_once(access,path=path,allowed=allowed,generation=gen)
                         report("Monitoring",f"{len(prices)} prices checked; {len(alerts)} new alerts",path)
                     except FyersDataError as exc:
                         if "expired" in str(exc).lower() or "unauthorized" in str(exc).lower():
