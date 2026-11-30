@@ -111,20 +111,29 @@ def setup_form(ctx):
     total=st.number_input("Total planned buying batches (including first)",min_value=2,max_value=20,value=5,step=1,key=key+"_total")
     done=st.number_input("Buying batches already completed",min_value=1,max_value=int(total),value=1,step=1,key=key+"_done")
     entries=[]
+    missing=False
     for i in range(int(done)):
         with st.container(border=True):
             st.markdown(f"**Completed batch {i+1}**")
-            qty=st.number_input("Shares purchased",min_value=1,step=1,key=f"{key}_qty_{i}")
+            qty=st.number_input("Shares purchased",min_value=1,value=None,step=1,key=f"{key}_qty_{i}")
             mode=st.radio("Input method",["Execution price","Total invested amount"],horizontal=True,key=f"{key}_mode_{i}")
             if mode=="Execution price":
-                price=st.number_input("Actual price per share (₹)",min_value=0.01,value=0.01,format="%.2f",step=.01,key=f"{key}_price_{i}")
-                cost=int(qty)*price
-                st.caption(f"Invested amount: ₹{cost:,.2f}")
+                price=st.number_input("Actual price per share (₹)",min_value=0.01,value=None,format="%.2f",step=.01,key=f"{key}_price_{i}")
+                cost=int(qty)*price if qty is not None and price is not None else None
+                if cost is not None:
+                    st.caption(f"Invested amount: ₹{cost:,.2f}")
             else:
-                cost=st.number_input("Actual invested amount (₹, excluding charges)",min_value=.01,format="%.2f",step=.01,key=f"{key}_amount_{i}")
-                price=cost/int(qty)
-                st.caption(f"Average price: ₹{price:,.2f}")
-            entries.append((int(qty),float(price)))
+                cost=st.number_input("Actual invested amount (₹, excluding charges)",min_value=.01,value=None,format="%.2f",step=.01,key=f"{key}_amount_{i}")
+                price=cost/int(qty) if qty is not None and cost is not None else None
+                if price is not None:
+                    st.caption(f"Average price: ₹{price:,.2f}")
+            if qty is None or price is None:
+                missing=True
+            else:
+                entries.append((int(qty),float(price)))
+    if missing:
+        st.caption("Enter the actual quantity and price or amount for each completed batch.")
+        return
     held=sum(q for q,p in entries)
     cost=sum(q*p for q,p in entries)
     a,b=st.columns(2)
@@ -136,9 +145,12 @@ def setup_form(ctx):
     strike=0.
     if sold:
         expiry=st.text_input("Actual call expiry month (e.g. DEC-26)",value=str(ctx.get("expiry") or ""),key=key+"_expiry").upper().strip()
-        strike=st.number_input("Actual sold CE strike (₹)",min_value=.01,value=float(ctx.get("strike") or .01),step=.05,format="%.2f",key=key+"_strike")
+        strike=st.number_input("Actual sold CE strike (₹)",min_value=.01,value=float(ctx["strike"]) if ctx.get("strike") else None,step=.05,format="%.2f",key=key+"_strike")
         units=st.number_input("Sold CE quantity (units, not lots)",min_value=1,value=max(1,int(ctx.get("lot") or held)),step=1,key=key+"_units")
-        premium=st.number_input("Actual premium received per unit (₹)",min_value=.01,format="%.2f",step=.05,key=key+"_premium")
+        premium=st.number_input("Actual premium received per unit (₹)",min_value=.01,value=None,format="%.2f",step=.05,key=key+"_premium")
+        if strike is None or premium is None:
+            st.caption("Enter the actual sold strike and premium.")
+            return
         call=(expiry,strike,int(units),premium)
         target=int(units)
         st.caption(f"Coverage target {target} shares · Remaining to cover {max(0,target-held)} shares · Gross call premium ₹{units*premium:,.2f}")
@@ -294,7 +306,7 @@ def alert_settings(rows):
             qty=ledger.equity_qty(rows,sym)
             schedule=ledger.batch_schedule(p,policy,qty)
             completed=policy["opening_done"]+sum(item["remaining"]==0 for item in schedule)
-            st.caption(f"{completed}/{p['max_batches']} buying batches complete · {p['max_batches']-completed} remaining · {qty}/{policy['target_qty']} shares")
+            st.caption(f"{completed}/{p['max_batches']} buying batches credited (opening batches retained as history) · {p['max_batches']-completed} remaining · {qty}/{policy['target_qty']} shares")
             for item in schedule:
                 if item["remaining"]:
                     trigger=f"₹{item['trigger']:,.2f}" if item["trigger"] is not None else "Strike ceiling reached"
