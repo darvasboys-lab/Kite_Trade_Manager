@@ -1,5 +1,4 @@
 """Current Positions screen and local advisory notification delivery."""
-import shutil
 import time
 import sqlite3
 from datetime import datetime, time as clock_time
@@ -228,6 +227,8 @@ def alert_settings(rows):
     chosen=st.checkbox("Send Android notifications via native Termux bridge",value=native_pref,key=NATIVE)
     if chosen!=native_pref:
         ledger.set_native_enabled(chosen)
+    counts=ledger.delivery_counts()
+    st.caption(f"Android delivery queue · {counts.get('pending',0)} pending · {counts.get('sent',0)} sent · {counts.get('failed',0)} failed")
     st.caption("Android bridge setup is separate from Debian. Enable Termux:API and keep Termux running; the browser can be closed. Restart monitoring after daily FYERS authorization. No notifications are guaranteed after Android force-stops Termux.")
     st.caption("Price checks approximately every minute during continuous market hours. Background FYERS requests share pacing with the scanner. Gmail synchronization still requires CCS open and unlocked.")
     for a in ledger.alerts():
