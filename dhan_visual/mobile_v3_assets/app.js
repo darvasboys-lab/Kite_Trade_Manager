@@ -37,7 +37,7 @@ function theme(value){document.documentElement.dataset.theme=value;localStorage.
 theme(localStorage.getItem("ccs-v3-theme")||"light");document.getElementById("theme").onclick=()=>theme(document.documentElement.dataset.theme==="dark"?"light":"dark");
 const sheet=document.getElementById("stockSheet"), sheetContent=document.getElementById("sheetContent");
 let layout=localStorage.getItem("ccs-v3-layout")==="compact"?"compact":"cards";
-const exact=v=>typeof v==="number"&&Number.isFinite(v)?v.toLocaleString("en-IN",{maximumFractionDigits:8}):"—";
+const exact=v=>number(v);
 const contract=v=>typeof v==="number"?"₹"+(v/100000).toFixed(2)+"L":"—";
 function change(r){
  const p=previous?.snapshot;
@@ -55,14 +55,14 @@ function premiumBar(r){
 }
 function card(r){
  const s=r.Stock, expiry=snapshot()?.filters?.expiry||"";
- return '<button type="button" class="stock minimalCard" data-details="'+esc(s)+'" aria-haspopup="dialog"><div class="stockHead"><div><strong>'+esc(s)+'</strong><br><small>'+esc(r["CE strike"]==null?"—":exact(r["CE strike"])+" CE")+(expiry?" · "+esc(expiry):"")+'</small></div><span class="price">'+money(r["CMP (₹)"])+'</span></div><div class="tiles"><div class="tile"><small>5% OTM CE</small><strong>'+pct(r["5%+ OTM CE (%)"])+'</strong>'+premiumBar(r)+(change(r)?'<small class="premiumChange">'+esc(change(r))+'</small>':'')+'</div><div class="tile atm"><small>ATM STRADDLE</small><strong>'+pct(r["Straddle (%)"])+'</strong></div></div><div class="row muted"><small>Lot '+exact(r["Lot size"])+'</small><small>'+contract(r["Contract size (₹)"])+' contract</small></div></button>';
+ return '<button type="button" class="stock minimalCard" data-details="'+esc(s)+'" aria-haspopup="dialog"><div class="stockHead"><div><strong>'+esc(s)+'</strong><br><small>'+esc(r["CE strike"]==null?"—":exact(r["CE strike"])+" CE")+(expiry?" · "+esc(expiry):"")+'</small></div><span class="price">'+money(r["CMP (₹)"])+'</span></div><div class="tiles"><div class="tile"><small>5% OTM CE</small><strong>'+pct(r["5%+ OTM CE (%)"])+'</strong>'+premiumBar(r)+(change(r)?'<small class="premiumChange">'+esc(change(r))+'</small>':'')+'</div><div class="tile atm"><small>ATM STRADDLE</small><strong>'+pct(r["Straddle (%)"])+'</strong></div></div><div class="row muted"><small>Lot '+number(r["Lot size"],0)+'</small><small>'+contract(r["Contract size (₹)"])+' contract</small></div></button>';
 }
 function compactRow(r){return '<button type="button" class="compactRow" data-details="'+esc(r.Stock)+'" aria-haspopup="dialog"><span><b>'+esc(r.Stock)+'</b><small>'+money(r["CMP (₹)"])+'</small></span><strong class="ceValue">'+pct(r["5%+ OTM CE (%)"])+'</strong><strong class="atmValue">'+pct(r["Straddle (%)"])+'</strong></button>'}
 function openSheet(symbol){
  const r=rows().find(x=>x.Stock===symbol);if(!r)return;
  document.getElementById("sheetTitle").textContent=symbol;
  document.getElementById("sheetExpiry").textContent=(snapshot()?.filters?.expiry||"")+" · Quotes "+(r.quote_at||snapshot()?.saved_at||"—");
- const fields=[["Cash price",money(r["CMP (₹)"])],["CE strike",r["CE strike"]==null?"—":"₹"+exact(r["CE strike"])],["CE premium",money(r["CE premium (₹)"])],["ATM strike",r["ATM strike"]==null?"—":"₹"+exact(r["ATM strike"])],["ATM total premium",money(r["ATM Straddle Total (₹)"])],["ATM CE premium",money(r["ATM CE premium (₹)"])],["ATM PE premium",money(r["ATM PE premium (₹)"])],["Lot size",exact(r["Lot size"])],["Contract value",contract(r["Contract size (₹)"])]];
+ const fields=[["Cash price",money(r["CMP (₹)"])],["CE strike",r["CE strike"]==null?"—":"₹"+exact(r["CE strike"])],["CE premium",money(r["CE premium (₹)"])],["ATM strike",r["ATM strike"]==null?"—":"₹"+exact(r["ATM strike"])],["ATM total premium",money(r["ATM Straddle Total (₹)"])],["ATM CE premium",money(r["ATM CE premium (₹)"])],["ATM PE premium",money(r["ATM PE premium (₹)"])],["Lot size",number(r["Lot size"],0)],["Contract value",contract(r["Contract size (₹)"])]];
  sheetContent.innerHTML=fields.map(([k,v])=>line(k,v)).join("")+'<details class="technical"><summary>Technical details</summary>'+["EMA 200","EMA 50","EMA 20","EMA 10","Monthly R1","> R1"].map(k=>line(k,r[k]??"—")).join("")+'</details><div class="actions"><button class="primaryAction" data-stock="'+esc(symbol)+'" data-preset="Covered call">Covered call</button><button data-stock="'+esc(symbol)+'" data-preset="Short straddle">ATM straddle</button></div><p><a href="https://www.tradingview.com/chart/?symbol=NSE%3A'+encodeURIComponent(symbol)+'" target="_blank" rel="noopener noreferrer">TradingView ↗</a></p>';
  if(!sheet.open){sheet.showModal();document.body.classList.add("sheetOpen")}
 }
