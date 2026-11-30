@@ -14,6 +14,8 @@ from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import hmac
 import json
+import os
+from pathlib import Path
 import re
 import secrets
 from threading import RLock
@@ -258,12 +260,36 @@ def nse_equity_symbol(ticker: str) -> str:
 
 
 def _rate_gate():
-    """One shared bounded FYERS data budget across home, scanner and history."""
+    """Share request-start pacing between the foreground scanner and local worker."""
     global _LAST_CALL
     with LOCK:
-        pause = MIN_API_INTERVAL - (clock.monotonic() - _LAST_CALL)
-        if pause > 0:
-            clock.sleep(pause)
+        if os.name == "posix":
+            import fcntl
+            from .mobile_fyers_vault import _secure_dir
+            path = Path.home() / ".ccs-private" / "fyers-rate.lock"
+            try:
+                _secure_dir(path)
+                fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    try:
+                        previous = float(os.read(fd, 128) or b"0")
+                    except ValueError:
+                        previous = 0.0
+                    now = clock.monotonic()
+                    if 0 <= now - previous < MIN_API_INTERVAL:
+                        clock.sleep(MIN_API_INTERVAL - (now - previous))
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    os.ftruncate(fd, 0)
+                    os.write(fd, str(clock.monotonic()).encode())
+                finally:
+                    os.close(fd)
+            except (OSError, ValueError):
+                raise FyersDataError("Local FYERS pacing lock unavailable. No request sent.") from None
+        else:
+            pause = MIN_API_INTERVAL - (clock.monotonic() - _LAST_CALL)
+            if pause > 0:
+                clock.sleep(pause)
         _LAST_CALL = clock.monotonic()
 
 

@@ -38,6 +38,13 @@ def db(path=None):
           before_qty INTEGER NOT NULL, created TEXT NOT NULL, reviewed INTEGER NOT NULL DEFAULT 0,
           UNIQUE(symbol,revision,direction,stage));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS alert_delivery(alert_id INTEGER PRIMARY KEY,
+          state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at REAL NOT NULL DEFAULT 0,
+          warning INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS monitor_status(id INTEGER PRIMARY KEY CHECK(id=1),
+          state TEXT NOT NULL, stamp TEXT NOT NULL, detail TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS monitor_control(id INTEGER PRIMARY KEY CHECK(id=1),
+          generation INTEGER NOT NULL, enabled INTEGER NOT NULL);
         """)
         yield con
         con.commit()
@@ -166,11 +173,15 @@ def coverage_warning(rows,symbol,qty_after):
     return short>max(0,qty_after)
 
 
-def evaluate(prices,path=None):
+def evaluate(prices,path=None,*,monitor_generation=None):
     """One next add or reduction per symbol. Advance only after confirmed quantity changes."""
     output=[]
     with db(path) as con:
         con.execute("BEGIN IMMEDIATE")
+        if monitor_generation is not None:
+            control=con.execute("SELECT generation,enabled FROM monitor_control WHERE id=1").fetchone()
+            if not control or tuple(control)!=(monitor_generation,1):
+                return []
         rows=_positions(con)
         for p in con.execute("SELECT * FROM plans WHERE enabled=1").fetchall():
             sym=p["symbol"]
@@ -210,6 +221,10 @@ def evaluate(prices,path=None):
             if cur.rowcount:
                 alert=dict(con.execute("SELECT * FROM alerts WHERE id=?",(cur.lastrowid,)).fetchone())
                 alert["coverage_warning"]=coverage_warning(rows,sym,qty-amount) if direction=="reduce" else False
+                enabled=con.execute("SELECT value FROM settings WHERE key='native_notifications'").fetchone()
+                if enabled and enabled[0]=="1":
+                    con.execute("INSERT INTO alert_delivery(alert_id,state,warning) VALUES(?,'pending',?)",
+                                (alert["id"],int(alert["coverage_warning"])))
                 output.append(alert)
     return output
 
@@ -233,6 +248,8 @@ def native_enabled(path=None):
 def set_native_enabled(enabled,path=None):
     with db(path) as con:
         con.execute("INSERT OR REPLACE INTO settings VALUES('native_notifications',?)",("1" if enabled else "0",))
+        if not enabled:
+            con.execute("UPDATE alert_delivery SET state='cancelled' WHERE state='pending'")
 
 
 def draft_from_text(text):
@@ -260,3 +277,8 @@ def draft_from_text(text):
         return None
     return dict(symbol=symbol,kind=leg.kind,expiry=leg.expiry,strike=leg.strike,
                 side=leg.side,qty=leg.units,price=leg.price)
+
+
+def delivery_counts(path=None):
+    with db(path) as con:
+        return {r[0]:r[1] for r in con.execute("SELECT state,COUNT(*) FROM alert_delivery GROUP BY state")}

@@ -1,11 +1,9 @@
 """Current Positions screen and local advisory notification delivery."""
-import shutil
-import subprocess
 import time
 import sqlite3
 from datetime import datetime, time as clock_time
 import streamlit as st
-from . import current_positions as ledger, gmail_trade_ui as gmail, market_session
+from . import current_positions as ledger, gmail_trade_ui as gmail, market_session, position_alert_service as service
 from .fyers_ui import connected_fyers
 from .fyers_readonly import fetch_cash_quotes, FyersDataError
 from .stock_strategy import Leg, payoff, payoff_summary
@@ -29,13 +27,6 @@ def deliver(a):
     if a.get("coverage_warning"):
         body+=" Reduction may uncover short calls; review exposure first."
     st.toast(title+" — "+body,icon="🔔")
-    if ledger.native_enabled():
-        command=shutil.which("termux-notification")
-        if command:
-            try:
-                subprocess.run([command,"--title",title,"--content",body],timeout=5,check=True,capture_output=True)
-            except (OSError,subprocess.SubprocessError):
-                st.session_state["ccs_position_native_error"]=True
 
 
 @st.fragment(run_every="60s")
@@ -47,23 +38,17 @@ def heartbeat():
     if not access:
         return
     try:
-        plans=ledger.plans()
-        rows=ledger.positions()
-        symbols=[s for s,p in plans.items() if p["enabled"] and ledger.equity_qty(rows,s)>0]
-        if not symbols:
-            return
-        # Never compete with a running full/quick options scan.
         job=st.session_state.get("ccs_mobile_refresh_job")
         if job and not job["future"].done():
             return
-        st.session_state[LAST]=time.monotonic()
-        quotes=fetch_cash_quotes(access,symbols)
-        if not market_session.is_refresh_open() or not access.valid():
-            return
-        prices={s:float(q.price) for s,q in quotes.items() if s in symbols}
-        st.session_state[QUOTES]=prices
-        for alert in ledger.evaluate(prices):
-            deliver(alert)
+        with service.guard() as free:
+            if not free or service.control()[1]:
+                return
+            st.session_state[LAST]=time.monotonic()
+            prices,alerts=service.monitor_once(access,fetch=fetch_cash_quotes)
+            st.session_state[QUOTES]=prices
+            for alert in alerts:
+                deliver(alert)
     except (FyersDataError,sqlite3.Error,OSError,ValueError):
         st.session_state["ccs_position_poll_error"]=True
 
@@ -215,16 +200,37 @@ def alert_settings(rows):
         st.caption("Add at first average +1 step, +2 steps, etc.; reduce at −1 step, −2 steps, etc. Changing the plan creates a new alert ladder.")
     else:
         st.caption("Add a confirmed equity holding first.")
-    native=shutil.which("termux-notification")
+    st.subheader("Background monitoring")
+    import os
+    info=service.status()
+    if info["running"]:
+        st.success("Background monitor active · "+info["state"])
+    else:
+        st.caption("Background monitor · "+info["state"])
+    if info["stamp"]:
+        st.caption(info["stamp"]+" · "+info["detail"])
+    access=connected_fyers()
+    from .fyers_ui import _local_callback_allowed
+    local=os.name=="posix" and _local_callback_allowed()
+    if st.button("Start background monitoring",key="ccs_background_start",disabled=not local or not access or info["running"],use_container_width=True):
+        try:
+            service.start(access)
+            st.info("Start requested. Check status in a few seconds.")
+        except (ValueError,OSError,sqlite3.Error) as exc:
+            st.error(str(exc))
+    if st.button("Stop background monitoring",key="ccs_background_stop",disabled=not local,use_container_width=True):
+        service.request_stop()
+        st.info("Stop requested. Any in-flight read finishes before shutdown.")
+    if st.button("Refresh monitor status",key="ccs_background_status"):
+        st.rerun()
     native_pref=ledger.native_enabled()
-    chosen=st.checkbox("Send Android notifications (requires Termux:API)",value=native_pref,key=NATIVE,disabled=not bool(native))
-    if native and chosen!=native_pref:
+    chosen=st.checkbox("Send Android notifications via native Termux bridge",value=native_pref,key=NATIVE)
+    if chosen!=native_pref:
         ledger.set_native_enabled(chosen)
-    if not native:
-        st.caption("Native notification command is unavailable in this environment. In-app alerts still work.")
-    if st.session_state.get("ccs_position_native_error"):
-        st.warning("Android delivery failed; alert is saved in CCS.")
-    st.caption("Checks approximately every minute during the existing market window with FYERS connected and CCS open. Pauses while an options scan runs. No delivery guaranteed when the browser/server is closed.")
+    counts=ledger.delivery_counts()
+    st.caption(f"Android delivery queue · {counts.get('pending',0)} pending · {counts.get('sent',0)} sent · {counts.get('failed',0)} failed")
+    st.caption("Android bridge setup is separate from Debian. Enable Termux:API and keep Termux running; the browser can be closed. Restart monitoring after daily FYERS authorization. No notifications are guaranteed after Android force-stops Termux.")
+    st.caption("Price checks approximately every minute during continuous market hours. Background FYERS requests share pacing with the scanner. Gmail synchronization still requires CCS open and unlocked.")
     for a in ledger.alerts():
         with st.container(border=True):
             st.write(alert_text(a))
