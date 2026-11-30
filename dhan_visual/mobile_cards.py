@@ -30,19 +30,12 @@ def card_value(value, column: str) -> str:
 
 
 def sort_ce5_rows(frame: pd.DataFrame) -> pd.DataFrame:
-    """Descending quoted 5% OTM CE yield; unknowns last, ties by symbol.
-
-    Presentation only: keep every row and every original column, no API calls.
-    """
+    """Premium bands first, then bullish score, exact premium and symbol."""
+    from .ce_ranking import ce_rank_key
     if frame.empty:
         return frame.copy().reset_index(drop=True)
-    premium = pd.to_numeric(frame.get("5%+ OTM CE (%)",
-                            pd.Series(index=frame.index, dtype=float)), errors="coerce")
-    premium = premium.where(premium.map(math.isfinite) & (premium >= 0))
-    ranking = pd.DataFrame({"premium": premium.to_numpy(),
-                            "symbol": frame["Stock"].astype(str).to_numpy()})
-    order = ranking.sort_values(["premium", "symbol"], ascending=[False, True],
-                                na_position="last", kind="stable").index
+    rows = frame.to_dict(orient="records")
+    order = sorted(range(len(rows)), key=lambda i: ce_rank_key(rows[i]))
     return frame.iloc[order].reset_index(drop=True)
 
 
