@@ -708,9 +708,9 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
     leaders = top_symbols(rows)
     frame = full_frame if show_all else full_frame.loc[full_frame["Stock"].isin(leaders)]
     if show_all:
-        st.caption("All saved opportunities · CE premium highest first")
+        st.caption("All saved opportunities · CE bands 0.25% · bullish stocks first within each band")
     else:
-        st.caption(f"Top 10 CE + top 10 ATM straddles · {len(frame)} unique stocks · CE premium highest first")
+        st.caption(f"Top 10 CE + top 10 ATM straddles · {len(frame)} unique stocks · bullish tie-break within 0.25% CE bands")
     if frame.empty:
         st.caption("No ranked premium quotes available.")
         return
