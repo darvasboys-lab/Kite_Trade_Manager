@@ -23,7 +23,8 @@ def trend_score(row):
     if cmp is not None and cmp > 0 and r1 is not None and r1 > 0:
         above_r1 = cmp > r1
     else:
-        above_r1 = row.get("> R1") in ("✅ Yes", "Yes")
+        status = row.get("> R1")
+        above_r1 = isinstance(status, str) and status in ("✅ Yes", "Yes")
     score = int(above_r1)
     if cmp is not None and cmp > 0:
         for column in EMA_COLUMNS:
