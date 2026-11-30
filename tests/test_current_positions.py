@@ -58,6 +58,13 @@ class CurrentPositionTests(unittest.TestCase):
         self.assertEqual((a["direction"],a["stage"]),("reduce",2))
         self.fill("Sell",100,98)
         self.assertEqual(p.evaluate({"TCS":95},self.path),[])
+    def test_explicit_execution_draft_and_ambiguous_notifications(self):
+        body="Symbol: TCS\nInstrument: CE\nSide: Sell\nExecuted quantity: 100\nAverage execution price: ₹ 32.50\nExpiry: DEC-26\nStrike: 4000"
+        draft=p.draft_from_text(body)
+        self.assertEqual(draft,dict(symbol="TCS",kind="CE",expiry="DEC-26",strike=4000.,side="Sell",qty=100,price=32.5))
+        self.assertIsNone(p.draft_from_text(body+"\nExecuted quantity: 200"))
+        self.assertIsNone(p.draft_from_text(body.replace("Executed quantity","Order quantity")))
+        self.assertIsNone(p.draft_from_text("Order placed for TCS BUY 100 shares"))
     def test_native_preference_opt_in(self):
         self.assertFalse(p.native_enabled(self.path))
         p.set_native_enabled(True,self.path)
