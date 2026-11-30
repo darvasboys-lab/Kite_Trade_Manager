@@ -3,13 +3,14 @@ from datetime import datetime
 from math import isfinite
 from .ce_eod_remote import IST
 
-CE = "5%+ OTM CE (%)"
-ATM = "Straddle (%)"
+from .ce_ranking import CE, ATM, rank_ce
 
 
 def leaders(rows, column, count=10):
     valid = [r for r in rows if type(r.get(column)) in (int, float)
              and isfinite(r[column]) and r[column] >= 0]
+    if column == CE:
+        return rank_ce(valid)[:count]
     return sorted(valid, key=lambda r: (-r[column], r["Stock"]))[:count]
 
 
@@ -44,4 +45,4 @@ def merge_refresh(saved, fresh, targets, base_stamp):
     retained = [dict(r, quote_at=r.get("quote_at", saved["saved_at"]))
                 for r in saved["rows"] if r["Stock"] not in requested]
     return dict(fresh, full_scan_at=saved["full_scan_at"], refresh_kind="top",
-                rows=retained + fresh["rows"])
+                rows=rank_ce(retained + fresh["rows"]))
