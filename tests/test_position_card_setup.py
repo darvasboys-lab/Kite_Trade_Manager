@@ -49,6 +49,17 @@ class PositionSetupTests(unittest.TestCase):
         p.add_fill("TCS","Equity","",0,"Buy",67,102.,path=self.path)
         self.assertEqual(p.evaluate({"TCS":103},self.path)[0]["stage"],3)
         self.assertEqual(p.evaluate({"TCS":110},self.path),[])
+    def test_closed_call_blocks_old_buy_ladder(self):
+        self.setup_plan(mode="fixed")
+        p.add_fill("TCS","CE","DEC-26",110.,"Buy",500,2.,path=self.path)
+        self.assertEqual(p.evaluate({"TCS":104},self.path),[])
+    def test_direction_disable_cancels_queued_delivery(self):
+        self.setup_plan(mode="fixed")
+        p.set_native_enabled(True,self.path)
+        p.evaluate({"TCS":102},self.path)
+        self.assertEqual(p.delivery_counts(self.path),{"pending":1})
+        p.set_direction_alerts("TCS",False,True,self.path)
+        self.assertEqual(p.delivery_counts(self.path),{"cancelled":1})
     def test_two_decimal_display_without_rounding_values(self):
         self.assertEqual(card_value(123.456789,"CE strike"),"123.46")
         self.assertEqual(card_value(123,"CE strike"),"123.00")
