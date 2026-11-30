@@ -29,7 +29,7 @@ def deliver(a):
     if a.get("coverage_warning"):
         body+=" Reduction may uncover short calls; review exposure first."
     st.toast(title+" — "+body,icon="🔔")
-    if st.session_state.get(NATIVE):
+    if ledger.native_enabled():
         command=shutil.which("termux-notification")
         if command:
             try:
@@ -67,6 +67,7 @@ def heartbeat():
         st.session_state["ccs_position_poll_error"]=True
 
 
+@st.fragment(run_every="30s")
 def home_shortcut():
     try:
         rows=ledger.positions()
@@ -74,7 +75,15 @@ def home_shortcut():
         unread=sum(not a["reviewed"] for a in ledger.alerts())
     except (sqlite3.Error,OSError):
         count=unread=0
+    vault=st.session_state.get(gmail.VAULT)
+    pending=0
+    if vault and vault.data.get("account"):
+        account=vault.data["account"]
+        seen=ledger.reviewed(account)
+        pending=sum(account+":"+r["id"] not in seen for r in st.session_state.get(gmail.ROWS,{}).values())
     label=f"Current positions · {count} stocks"
+    if pending:
+        label+=f" · {pending} Gmail to review"
     if unread:
         label+=f" · {unread} alerts"
     st.button(label,key="ccs_positions_home",use_container_width=True,
@@ -92,6 +101,7 @@ def inputs(key):
     return sym,kind,expiry,strike,side,int(qty),price
 
 
+@st.fragment(run_every="30s")
 def review_gmail():
     st.subheader("Detected Gmail trades")
     vault=st.session_state.get(gmail.VAULT)
@@ -101,6 +111,7 @@ def review_gmail():
     account=vault.data["account"]
     seen=ledger.reviewed(account)
     pending=[r for r in st.session_state.get(gmail.ROWS,{}).values() if account+":"+r["id"] not in seen]
+    pending.sort(key=lambda r:r["date"])
     if st.button("Scan Gmail now",key="ccs_position_scan_mail"):
         gmail._scan()
         st.rerun()
@@ -109,14 +120,15 @@ def review_gmail():
     st.caption(f"{len(pending)} notifications awaiting review. No notification changes positions without your approval.")
     if not pending:
         return
-    mid=st.selectbox("Review notification",[r["id"] for r in pending],format_func=lambda x:next(r["subject"] for r in pending if r["id"]==x),key="ccs_review_mail")
-    row=next(r for r in pending if r["id"]==mid)
+    row=pending[0]
+    mid=row["id"]
+    st.caption("Review oldest detected notification first to preserve trade sequence.")
     st.text(row["subject"])
     st.caption(row["date"]+" · "+row["sender"])
     st.text(row["preview"])
     st.caption("Verify a completed execution in Kite or the contract note. Enter its exact execution reference and details; order acknowledgements and multi-fill notes are not imported automatically.")
     with st.form("ccs_merge_"+mid):
-        reference=st.text_input("Verified trade ID / execution reference")
+        reference=st.text_input("Verified execution reference (date:exchange:trade ID)")
         values=inputs("merge_"+mid)
         verified=st.checkbox("I verified this execution, it occurred after the opening baseline and is not already included in positions.")
         if st.form_submit_button("Merge into positions",type="primary",use_container_width=True):
@@ -181,7 +193,10 @@ def alert_settings(rows):
     else:
         st.caption("Add a confirmed equity holding first.")
     native=shutil.which("termux-notification")
-    st.checkbox("Send Android notifications (requires Termux:API)",key=NATIVE,disabled=not bool(native))
+    native_pref=ledger.native_enabled()
+    chosen=st.checkbox("Send Android notifications (requires Termux:API)",value=native_pref,key=NATIVE,disabled=not bool(native))
+    if native and chosen!=native_pref:
+        ledger.set_native_enabled(chosen)
     if not native:
         st.caption("Native notification command is unavailable in this environment. In-app alerts still work.")
     if st.session_state.get("ccs_position_native_error"):
