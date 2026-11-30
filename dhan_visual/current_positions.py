@@ -210,6 +210,11 @@ def evaluate(prices,path=None,*,monitor_generation=None):
                 continue
             if direction=="add":
                 if policy:
+                    if policy["strike"]>0:
+                        matching=sum(-r["qty"] for r in rows if r["symbol"]==sym and r["kind"]=="CE"
+                                     and r["qty"]<0 and r["strike"]==policy["strike"])
+                        if matching!=policy["target_qty"]:
+                            continue  # Sold-call coverage changed; no stale planned additions.
                     schedule=batch_schedule(dict(p),dict(policy),qty)
                     pending=[item for item in schedule if item["remaining"]>0]
                     if not pending:
@@ -397,3 +402,6 @@ def set_direction_alerts(symbol,buy,reduce,path=None):
         con.execute("BEGIN IMMEDIATE")
         con.execute("UPDATE batch_policy SET buy_alert=?,reduce_alert=? WHERE symbol=?",(int(bool(buy)),int(bool(reduce)),symbol))
         con.execute("UPDATE plans SET enabled=? WHERE symbol=?",(int(bool(buy or reduce)),symbol))
+        for direction,enabled in (("add",buy),("reduce",reduce)):
+            if not enabled:
+                con.execute("UPDATE alert_delivery SET state='cancelled' WHERE state='pending' AND alert_id IN (SELECT id FROM alerts WHERE symbol=? AND direction=?)",(symbol,direction))
