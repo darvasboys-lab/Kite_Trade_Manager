@@ -38,6 +38,13 @@ def db(path=None):
           before_qty INTEGER NOT NULL, created TEXT NOT NULL, reviewed INTEGER NOT NULL DEFAULT 0,
           UNIQUE(symbol,revision,direction,stage));
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS alert_delivery(alert_id INTEGER PRIMARY KEY,
+          state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at REAL NOT NULL DEFAULT 0,
+          warning INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS monitor_status(id INTEGER PRIMARY KEY CHECK(id=1),
+          state TEXT NOT NULL, stamp TEXT NOT NULL, detail TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS monitor_control(id INTEGER PRIMARY KEY CHECK(id=1),
+          generation INTEGER NOT NULL, enabled INTEGER NOT NULL);
         """)
         yield con
         con.commit()
@@ -210,6 +217,10 @@ def evaluate(prices,path=None):
             if cur.rowcount:
                 alert=dict(con.execute("SELECT * FROM alerts WHERE id=?",(cur.lastrowid,)).fetchone())
                 alert["coverage_warning"]=coverage_warning(rows,sym,qty-amount) if direction=="reduce" else False
+                enabled=con.execute("SELECT value FROM settings WHERE key='native_notifications'").fetchone()
+                if enabled and enabled[0]=="1":
+                    con.execute("INSERT INTO alert_delivery(alert_id,state,warning) VALUES(?,'pending',?)",
+                                (alert["id"],int(alert["coverage_warning"])))
                 output.append(alert)
     return output
 
