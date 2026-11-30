@@ -48,9 +48,10 @@ else:
         render_theme_control()
     render_single_broker_selector()
 from dhan_visual.fyers_ui import handle_fyers_local_return
-handle_fyers_local_return()
 from dhan_visual import gmail_trade_ui
+# Dispatch Google state before the generic FYERS callback handler.
 gmail_trade_ui.handle_return()
+handle_fyers_local_return()
 gmail_trade_ui.scan_heartbeat()
 from dhan_visual import current_positions_ui
 current_positions_ui.heartbeat()
