@@ -320,7 +320,7 @@ def _display(frame, *, market=False, futures=False, strategy_context=None, force
         "CMP (₹)": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f"),
         R1_COLUMN: st.column_config.TextColumn("> R1", help="CMP strictly above current monthly R1. Dash = not verified."),
         "Lot size": st.column_config.NumberColumn("Lot size", format="%d"),
-        "Contract size (₹)": st.column_config.NumberColumn("Contract size (₹)", format="₹%.0f"),
+        "Contract size (₹)": st.column_config.NumberColumn("Contract size (₹)", format="₹%.2f"),
         "5%+ OTM CE (%)": st.column_config.NumberColumn("CE ≥ +5% (%)", format="%.2f%%", help="Click the quoted CE percentage to build a covered call."),
         "ATM Straddle Total (₹)": st.column_config.NumberColumn("ATM Straddle Total (₹)", format="₹%.2f", help="Click to build a short ATM straddle."),
         "Straddle (%)": st.column_config.NumberColumn("Straddle (%)", format="%.2f%%", help="Click to build a short ATM straddle."),
@@ -392,11 +392,11 @@ def _mobile_card_fields(row, current=None, symbol=None):
         quote = current["calls"].get(symbol)
         atm = current["straddles"].get(symbol)
         if quote is not None:
-            fields.extend([("Selected call", f"{quote.strike.normalize():f} CE"),
-                           ("Call premium", f"₹{quote.call_ltp:f}")])
+            fields.extend([("Selected call", f"{quote.strike:.2f} CE"),
+                           ("Call premium", f"₹{quote.call_ltp:.2f}")])
         if atm is not None:
-            fields.extend([("ATM strike", f"{atm.strike.normalize():f} CE + PE"),
-                           ("CE + PE premium", f"₹{atm.call_ltp + atm.put_ltp:f}")])
+            fields.extend([("ATM strike", f"{atm.strike:.2f} CE + PE"),
+                           ("CE + PE premium", f"₹{atm.call_ltp + atm.put_ltp:.2f}")])
     return fields
 
 
@@ -408,13 +408,17 @@ def _card_snapshot_matches(current, strategy_context, symbol):
             and current.get("scan_day") == scan_day and symbol in entries)
 
 
-def _mobile_card_actions(current, strategy_context, symbol, ident):
-    if not _card_snapshot_matches(current, strategy_context, symbol):
-        return
-    entries, expiry, _, _ = strategy_context
+def _mobile_card_actions(current, strategy_context, symbol, ident, row, expiry_hint=None):
+    valid=_card_snapshot_matches(current, strategy_context, symbol)
+    expiry=strategy_context[1] if valid else expiry_hint
     # Native controls only appear below the expanded card. Recheck the accepted
     # snapshot on action; opening the disclosure itself never launches anything.
     with st.container(key=f"ccs_card_details_actions_{ident}"):
+        from .current_positions_ui import setup_button
+        setup_button(symbol,ident,row,expiry)
+        if not valid:
+            return
+        entries, expiry, _, _ = strategy_context
         for label, preset, quotes in (
             ("Build covered call", "Covered call", current["calls"]),
             ("Build ATM straddle", "Short straddle", current["straddles"]),
@@ -459,7 +463,7 @@ def _display_mobile_cards(frame, kind, strategy_context=None):
             fields = _mobile_card_fields(row, current if kind == "home" else None, symbol)
             st.html(card_disclosure(face, fields, tradingview_chart_url(symbol)))
             if kind == "home":
-                _mobile_card_actions(current, strategy_context, symbol, ident)
+                _mobile_card_actions(current, strategy_context, symbol, ident, row)
     if phone_layout() and kind == "home" and end < len(frame):
         if st.button("Show more stocks", key="ccs_home_more", use_container_width=True):
             st.session_state[limit_key] = limit + 12
@@ -731,7 +735,7 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
         with st.container(border=True, key=f"ccs_ios_saved_card_{ident}"):
             strike = card_value(row.get("CE strike"), "CE strike")
             if strike != "—":
-                strike = f"{float(row['CE strike']):g} CE"
+                strike = f"{float(row['CE strike']):.2f} CE"
             current = _snapshot(connected_fyers()) if strategy_context is not None else None
             if not _card_snapshot_matches(current, strategy_context, symbol):
                 current = None
@@ -743,7 +747,7 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
                 quote_time = datetime.fromisoformat(stamp).astimezone(IST).strftime("%d %b %H:%M IST")
                 st.caption("Quotes · " + quote_time)
             st.html(card_disclosure(face, fields, tradingview_chart_url(symbol), note))
-            _mobile_card_actions(current, strategy_context, symbol, f"saved_{ident}")
+            _mobile_card_actions(current, strategy_context, symbol, f"saved_{ident}", row, saved.get("expiry"))
     st.download_button("Download shortlist CSV", full_frame.to_csv(index=False), "ccs-shortlist.csv", key="ccs_ios_saved_csv")
 
 
