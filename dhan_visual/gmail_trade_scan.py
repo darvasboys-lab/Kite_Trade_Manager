@@ -214,3 +214,23 @@ def scan(vault,seen=(),limit=100,checked_ids=None):
         page=result.get("nextPageToken")
         if not page:
             return items,False
+
+
+def read_notification(vault,message_id):
+    """Read one selected candidate, plain text only; no HTML or attachments."""
+    token=access_token(vault)
+    message=request("GET",API+"/messages/"+quote(message_id,safe=""),
+                    headers={"Authorization":"Bearer "+token},params={"format":"full"})
+    if not candidate(message,vault.data["cutoff"]):
+        raise GmailError("Message is not an eligible notification.")
+    def parts(item):
+        if item.get("mimeType")=="text/plain" and not item.get("filename"):
+            data=item.get("body",{}).get("data","")
+            if isinstance(data,str) and len(data)<=100000:
+                try:
+                    yield base64.urlsafe_b64decode(data+"="*(-len(data)%4)).decode("utf-8","replace")
+                except (ValueError,UnicodeError):
+                    pass
+        for child in item.get("parts",[]):
+            yield from parts(child)
+    return ("\n".join(parts(message.get("payload",{}))) or message.get("snippet",""))[:12000]

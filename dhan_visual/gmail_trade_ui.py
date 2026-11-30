@@ -33,7 +33,7 @@ def handle_return():
 
 
 def _clear_scan():
-    for key in (ROWS,LAST,ERROR,MORE,SEEN):
+    for key in (ROWS,LAST,ERROR,MORE,SEEN,"ccs_review_notification_body"):
         st.session_state.pop(key,None)
 
 
