@@ -621,8 +621,9 @@ def render_fyers_straddles(available, expiry: str):
     st.markdown("#### FYERS ATM straddles · same-snapshot CE + PE")
     if rows:
         frame = pd.DataFrame(rows).sort_values("Straddle (%)", ascending=False)
+        from .table_layout import financial_column_config
         st.dataframe(frame, hide_index=True, use_container_width=True,
-                     height=min(470, 48 + len(frame) * 37))
+                     column_config=financial_column_config(frame),height=min(470, 48 + len(frame) * 37))
     else:
         st.caption("Waiting for a real, matching FYERS CE+PE strike. No synthetic premiums.")
     st.caption("FYERS LTP may be stale outside market hours; not executable quotes.")

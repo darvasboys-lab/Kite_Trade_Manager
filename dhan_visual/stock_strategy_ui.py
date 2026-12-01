@@ -209,8 +209,9 @@ def render_stock_strategy():
         st.markdown("#### Option chain")
         st.caption(f"{expiry} · lot {lot} · up to 50 strikes each side, as returned by FYERS")
         if chain:
-            st.dataframe(_chain_table(chain,spot),hide_index=True,use_container_width=True,height=450)
-            quick_strike=st.selectbox("Quick-add strike",sorted({s for s,k in chain}),key=f"ccs_quick_strike_{symbol}_{expiry}")
+            st.dataframe(_chain_table(chain,spot),hide_index=True,use_container_width=True,height=450,
+                         column_config={k:st.column_config.NumberColumn(k,format="%d" if k.endswith(" OI") else "%.2f") for k in ("CE OI","CE Bid","CE Ask","CE LTP","Strike","PE LTP","PE Bid","PE Ask","PE OI")})
+            quick_strike=st.selectbox("Quick-add strike",sorted({s for s,k in chain}),format_func=lambda s:f"{s:.2f}",key=f"ccs_quick_strike_{symbol}_{expiry}")
             quick_lots=st.number_input("Quick-add lots",min_value=1,max_value=100,value=1,key="ccs_quick_lots")
             controls=st.columns(4)
             for col,(side,kind) in zip(controls,[("Buy","CE"),("Sell","CE"),("Buy","PE"),("Sell","PE")]):
@@ -230,12 +231,12 @@ def render_stock_strategy():
         if kind in ("CE","PE"):
             strikes = sorted(s for (s,k),leg in chain.items() if k==kind and leg["ltp"] is not None)
             if strikes:
-                strike = st.selectbox("Strike",strikes,key=f"ccs_strategy_strike_{symbol}_{expiry}_{kind}")
+                strike = st.selectbox("Strike",strikes,format_func=lambda s:f"{s:.2f}",key=f"ccs_strategy_strike_{symbol}_{expiry}_{kind}")
                 price = float(chain[(strike,kind)]["ltp"])
             else:
                 price = None
         qty = st.number_input("Shares" if kind=="Equity" else "Lots",min_value=1,max_value=100000 if kind=="Equity" else 100,value=lot if kind=="Equity" else 1,step=1,key=f"ccs_strategy_qty_{symbol}_{expiry}_{kind}")
-        entry = st.number_input("Hypothetical entry price (₹)",min_value=0.,value=float(price or 0),step=.05,
+        entry = st.number_input("Hypothetical entry price (₹)",min_value=0.,value=float(price or 0),step=.05,format="%.2f",
                                 key=f"ccs_strategy_price_{symbol}_{expiry}_{kind}_{strike}")
         if st.button("＋ Add leg",key="ccs_strategy_add",disabled=price is None or len(state["legs"])>=30,use_container_width=True):
             state["legs"].append(Leg(kind,side,"" if kind=="Equity" else expiry,float(strike),int(qty)*(1 if kind=="Equity" else lot),float(entry)))
@@ -261,7 +262,7 @@ def render_stock_strategy():
         for i,leg in enumerate(state["legs"]):
             with st.container(border=True):
                 a,b = st.columns([3,1])
-                a.markdown(f"**{leg.side} {leg.kind}** · {leg.strike:g}" if leg.kind in ("CE","PE") else f"**{leg.side} {leg.kind}**")
+                a.markdown(f"**{leg.side} {leg.kind}** · {leg.strike:.2f}" if leg.kind in ("CE","PE") else f"**{leg.side} {leg.kind}**")
                 if b.button("Remove",key=f"ccs_strategy_remove_{state['revision']}_{i}"):
                     state["legs"].pop(i)
                     state["revision"] += 1
@@ -270,7 +271,7 @@ def render_stock_strategy():
                 a,b = st.columns(2)
                 units = a.number_input("Shares" if leg.kind=="Equity" else "Lots",min_value=1,max_value=1000000,
                                        value=leg.units//leg_lot,step=1,key=f"ccs_leg_qty_{state['revision']}_{i}")
-                premium = b.number_input("Entry ₹",min_value=0.,value=leg.price,step=.05,key=f"ccs_leg_price_{state['revision']}_{i}")
+                premium = b.number_input("Entry ₹",min_value=0.,value=leg.price,step=.05,format="%.2f",key=f"ccs_leg_price_{state['revision']}_{i}")
                 st.caption(leg.expiry or "Equity · applies to selected expiry scenario")
                 edited.append(Leg(leg.kind,leg.side,leg.expiry,leg.strike,int(units)*leg_lot,float(premium)))
         state["legs"] = edited
@@ -282,7 +283,7 @@ def render_stock_strategy():
     if not active:
         st.info("Add strategy legs to view the selected-expiry payoff.")
         return
-    charges = st.number_input("Estimated total charges (₹) for selected-expiry scenario",min_value=0.,max_value=1e9,value=float(state.get("charges",0)),step=10.,key=f"ccs_charges_{symbol}_{state['revision']}")
+    charges = st.number_input("Estimated total charges (₹) for selected-expiry scenario",min_value=0.,max_value=1e9,value=float(state.get("charges",0)),step=10.,format="%.2f",key=f"ccs_charges_{symbol}_{state['revision']}")
     state["charges"]=charges
     summary = payoff_summary(active,charges)
     premium = sum((1 if leg.side=="Sell" else -1)*leg.price*leg.units for leg in active if leg.kind in ("CE","PE"))
@@ -323,5 +324,7 @@ def render_stock_strategy():
     chart.update_layout(height=390,margin=dict(l=10,r=10,t=12,b=10),
                         template="plotly_dark" if st.session_state.get("ccs_dark_mode",True) else "plotly_white",
                         xaxis_title="Underlying price at expiry (₹)",yaxis_title="Hypothetical P&L (₹)",hovermode="x unified")
+    chart.update_xaxes(tickformat=",.2f",hoverformat=",.2f")
+    chart.update_yaxes(tickformat=",.2f",hoverformat=",.2f")
     st.plotly_chart(chart,use_container_width=True)
     st.caption("Expiry intrinsic payoff only. Includes user-entered estimated charges; excludes unentered fees, taxes, margin, early exits and time value. Unlimited loss is not bounded by the chart range.")

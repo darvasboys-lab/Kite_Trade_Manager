@@ -13,6 +13,7 @@ PAGE="▥ Manage Trade"
 LAST="ccs_position_poll"
 QUOTES="ccs_position_quotes"
 NATIVE="ccs_position_native"
+SETUP="ccs_position_setup_context"
 
 
 def alert_text(a):
@@ -77,16 +78,128 @@ def home_shortcut():
         st.rerun(scope="app")
 
 
+def open_setup(symbol,cmp=None,strike=None,expiry=None,lot=None):
+    st.session_state[SETUP]=dict(symbol=symbol,cmp=cmp,strike=strike,expiry=expiry,lot=lot)
+    st.session_state["ccs_selective_page"]=PAGE
+    st.session_state["ccs_positions_section"]="Current positions"
+
+
+def setup_button(symbol,ident,row,expiry=None):
+    import math
+    def number(key):
+        try:
+            value=float(row.get(key))
+            return value if math.isfinite(value) and value>0 else None
+        except (TypeError,ValueError):
+            return None
+    st.button("Add to Current Positions",key="ccs_add_position_"+ident,use_container_width=True,
+              on_click=open_setup,args=(symbol,number("CMP (₹)"),number("CE strike"),expiry,number("Lot size")))
+
+
+def setup_form(ctx):
+    import math
+    sym=ctx["symbol"]
+    key="ccs_setup_"+sym
+    st.subheader(sym+" · Position setup")
+    if st.button("Cancel / return to positions",key=key+"_cancel"):
+        st.session_state.pop(SETUP,None)
+        st.rerun()
+    if any(r["symbol"]==sym for r in ledger.positions()) or sym in ledger.plans():
+        st.info("This stock already has a ledger or plan. Use its existing position and add confirmed fills below.")
+        return
+    st.caption("Enter actual completed purchases only. Cached quotes and suggested strikes are reference values, not executions.")
+    total=st.number_input("Total planned buying batches (including first)",min_value=2,max_value=20,value=5,step=1,key=key+"_total")
+    done=st.number_input("Buying batches already completed",min_value=1,max_value=int(total),value=1,step=1,key=key+"_done")
+    entries=[]
+    missing=False
+    for i in range(int(done)):
+        with st.container(border=True):
+            st.markdown(f"**Completed batch {i+1}**")
+            qty=st.number_input("Shares purchased",min_value=1,value=None,step=1,key=f"{key}_qty_{i}")
+            mode=st.radio("Input method",["Execution price","Total invested amount"],horizontal=True,key=f"{key}_mode_{i}")
+            if mode=="Execution price":
+                price=st.number_input("Actual price per share (₹)",min_value=0.01,value=None,format="%.2f",step=.01,key=f"{key}_price_{i}")
+                cost=int(qty)*price if qty is not None and price is not None else None
+                if cost is not None:
+                    st.caption(f"Invested amount: ₹{cost:,.2f}")
+            else:
+                cost=st.number_input("Actual invested amount (₹, excluding charges)",min_value=.01,value=None,format="%.2f",step=.01,key=f"{key}_amount_{i}")
+                price=cost/int(qty) if qty is not None and cost is not None else None
+                if price is not None:
+                    st.caption(f"Average price: ₹{price:,.2f}")
+            if qty is None or price is None:
+                missing=True
+            else:
+                entries.append((int(qty),float(price)))
+    if missing:
+        st.caption("Enter the actual quantity and price or amount for each completed batch.")
+        return
+    held=sum(q for q,p in entries)
+    cost=sum(q*p for q,p in entries)
+    a,b=st.columns(2)
+    a.metric("Shares held",held)
+    b.metric("Weighted average",f"₹{cost/held:,.2f}")
+    st.caption(f"Invested amount ₹{cost:,.2f} · First batch reference ₹{entries[0][1]:,.2f}")
+    sold=st.radio("Call option already sold?",["No","Yes"],horizontal=True,key=key+"_sold")=="Yes"
+    call=None
+    strike=0.
+    if sold:
+        expiry=st.text_input("Actual call expiry month (e.g. DEC-26)",value=str(ctx.get("expiry") or ""),key=key+"_expiry").upper().strip()
+        strike=st.number_input("Actual sold CE strike (₹)",min_value=.01,value=float(ctx["strike"]) if ctx.get("strike") else None,step=.05,format="%.2f",key=key+"_strike")
+        units=st.number_input("Sold CE quantity (units, not lots)",min_value=1,value=max(1,int(ctx.get("lot") or held)),step=1,key=key+"_units")
+        premium=st.number_input("Actual premium received per unit (₹)",min_value=.01,value=None,format="%.2f",step=.05,key=key+"_premium")
+        if strike is None or premium is None:
+            st.caption("Enter the actual sold strike and premium.")
+            return
+        call=(expiry,strike,int(units),premium)
+        target=int(units)
+        st.caption(f"Coverage target {target} shares · Remaining to cover {max(0,target-held)} shares · Gross call premium ₹{units*premium:,.2f}")
+    else:
+        target=st.number_input("Total target shares after all batches",min_value=1,value=max(held,int(math.ceil(held/done*total))),step=1,key=key+"_target")
+    remaining=int(total)-int(done)
+    st.metric("Batches remaining",remaining)
+    if remaining and int(target)>held:
+        st.caption(f"Remaining planned shares: {int(target)-held} · Average shares per remaining batch: {(int(target)-held)/remaining:,.2f}")
+    mode="fixed"
+    if sold and strike*.995>entries[0][1]:
+        option=st.radio("Upcoming buy targets",["Fixed percentage steps","Spread to 0.50% below CE strike"],horizontal=False,key=key+"_ladder")
+        if option.startswith("Spread"):
+            mode="strike"
+    step=st.number_input("Price step (%) for reductions and fixed buy targets",min_value=.1,max_value=5.,value=1.,step=.1,format="%.2f",key=key+"_step")
+    buy=st.checkbox("Notify for upcoming buying batches",value=True,key=key+"_buy")
+    reduce=st.checkbox("Notify when price falls and a batch may be reduced",value=True,key=key+"_reduce")
+    if int(target)>=held and remaining and int(target)-held>=remaining:
+        plan=dict(anchor=entries[0][1],max_batches=int(total),step=step)
+        policy=dict(opening_qty=held,opening_done=int(done),target_qty=int(target),strike=strike,mode=mode)
+        for item in ledger.batch_schedule(plan,policy,held):
+            trigger=f"₹{item['trigger']:,.2f}" if item["trigger"] is not None else "At/above strike · no buy alert"
+            st.caption(f"Batch {item['batch']} · {item['quantity']} shares · {trigger}")
+    if sold and ctx.get("strike"):
+        st.caption("Selected card strike is a suggestion. Confirm the actual sold strike and premium against Kite.")
+    confirmed=st.checkbox("I confirm all opening purchases and any sold call are actual executions, not planned trades.",key=key+"_verified")
+    if st.button("Save position and batch plan",key=key+"_save",type="primary",use_container_width=True):
+        if not confirmed:
+            st.warning("Confirm actual executions before saving.")
+            return
+        try:
+            ledger.setup_position(sym,entries,int(total),int(target),step,buy,reduce,call=call,mode=mode)
+            st.session_state.pop(SETUP,None)
+            st.session_state["ccs_position_plot_symbol"]=sym
+            st.rerun()
+        except (ValueError,sqlite3.Error,OSError) as exc:
+            st.error(str(exc))
+
+
 def inputs(key, draft=None):
     draft=draft or {}
     kinds=["Equity","CE","PE","Futures"]
     sym=st.text_input("NSE stock symbol",value=draft.get("symbol",""),key=key+"_symbol").strip().upper()
     kind=st.selectbox("Instrument",kinds,index=kinds.index(draft.get("kind","Equity")),key=key+"_kind")
     expiry=st.text_input("Expiry month (e.g. DEC-26); blank for equity",value=draft.get("expiry",""),key=key+"_expiry").strip().upper()
-    strike=st.number_input("Strike (0 for equity/futures)",min_value=0.,value=float(draft.get("strike",0)),step=1.,key=key+"_strike")
+    strike=st.number_input("Strike (0 for equity/futures)",min_value=0.,value=float(draft.get("strike",0)),step=1.,format="%.2f",key=key+"_strike")
     side=st.radio("Side",["Buy","Sell"],index=int(draft.get("side")=="Sell"),horizontal=True,key=key+"_side")
     qty=st.number_input("Executed quantity (units, not lots)",min_value=1,value=int(draft.get("qty",1)),step=1,key=key+"_qty")
-    price=st.number_input("Average execution price (₹ per unit)",min_value=0.01,value=float(draft.get("price",.01)),step=1.,key=key+"_price")
+    price=st.number_input("Average execution price (₹ per unit)",min_value=0.01,value=float(draft.get("price",.01)),step=1.,format="%.2f",key=key+"_price")
     return sym,kind,expiry,strike,side,int(qty),price
 
 
@@ -171,6 +284,9 @@ def plot(rows):
     fig.add_hline(y=0,line_dash="dot")
     fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=330,
                       margin=dict(l=8,r=8,t=10,b=10),xaxis_title="Expiry stock price (₹)",yaxis_title="Open-position P&L (₹)")
+    fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f")
+    fig.update_yaxes(tickformat=",.2f",hoverformat=",.2f")
+    fig.update_traces(hovertemplate="Price ₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra></extra>")
     st.plotly_chart(fig,use_container_width=True)
     summary=payoff_summary(legs)
     st.caption("Expiry scenario for selected month plus equity; excludes other expiries, realised P&L, charges and settlement. Verify expired contracts manually.")
@@ -185,19 +301,36 @@ def alert_settings(rows):
         sym=st.selectbox("Stock to monitor",symbols,key="ccs_plan_symbol")
         p=ledger.plans().get(sym,{})
         avg=next(r["avg"] for r in rows if r["symbol"]==sym and r["kind"]=="Equity")
-        with st.form("ccs_plan_"+sym):
-            anchor=st.number_input("First batch average (fixed ₹)",min_value=.01,value=float(p.get("anchor",avg)))
-            batch=st.number_input("Shares per batch",min_value=1,value=int(p.get("batch",ledger.equity_qty(rows,sym))))
-            maximum=st.number_input("Total planned batches (including first)",min_value=2,max_value=20,value=int(p.get("max_batches",4)))
-            step=st.number_input("Price step (%)",min_value=.1,max_value=5.,value=float(p.get("step",1.)),step=.1)
-            enabled=st.checkbox("Enable price alerts",value=bool(p.get("enabled",0)))
-            if st.form_submit_button("Save alert plan",use_container_width=True):
-                try:
-                    ledger.save_plan(sym,anchor,int(batch),int(maximum),step,enabled)
-                    st.success("Alert plan saved.")
-                except (ValueError,sqlite3.Error,OSError) as exc:
-                    st.error(str(exc))
-        st.caption("Add at first average +1 step, +2 steps, etc.; reduce at −1 step, −2 steps, etc. Changing the plan creates a new alert ladder.")
+        policy=ledger.policies().get(sym)
+        if policy:
+            qty=ledger.equity_qty(rows,sym)
+            schedule=ledger.batch_schedule(p,policy,qty)
+            completed=policy["opening_done"]+sum(item["remaining"]==0 for item in schedule)
+            st.caption(f"{completed}/{p['max_batches']} buying batches credited (opening batches retained as history) · {p['max_batches']-completed} remaining · {qty}/{policy['target_qty']} shares")
+            for item in schedule:
+                if item["remaining"]:
+                    trigger=f"₹{item['trigger']:,.2f}" if item["trigger"] is not None else "Strike ceiling reached"
+                    st.caption(f"Batch {item['batch']} · {item['remaining']} shares remaining · {trigger}")
+            with st.form("ccs_direction_"+sym):
+                buy=st.checkbox("Buying alerts",value=bool(policy["buy_alert"]))
+                reduce=st.checkbox("Reduction alerts",value=bool(policy["reduce_alert"]))
+                if st.form_submit_button("Save notification preferences"):
+                    ledger.set_direction_alerts(sym,buy,reduce)
+                    st.success("Notification preferences saved.")
+        else:
+            with st.form("ccs_plan_"+sym):
+                anchor=st.number_input("First batch average (fixed ₹)",min_value=.01,value=float(p.get("anchor",avg)),format="%.2f")
+                batch=st.number_input("Shares per batch",min_value=1,value=int(p.get("batch",ledger.equity_qty(rows,sym))))
+                maximum=st.number_input("Total planned batches (including first)",min_value=2,max_value=20,value=int(p.get("max_batches",5)))
+                step=st.number_input("Price step (%)",min_value=.1,max_value=5.,value=float(p.get("step",1.)),step=.1,format="%.2f")
+                enabled=st.checkbox("Enable price alerts",value=bool(p.get("enabled",0)))
+                if st.form_submit_button("Save alert plan",use_container_width=True):
+                    try:
+                        ledger.save_plan(sym,anchor,int(batch),int(maximum),step,enabled)
+                        st.success("Alert plan saved.")
+                    except (ValueError,sqlite3.Error,OSError) as exc:
+                        st.error(str(exc))
+        st.caption("Fixed targets use first average +1 step, +2 steps, etc. Strike-based targets use the saved ladder. Reductions use the first average minus successive steps.")
     else:
         st.caption("Add a confirmed equity holding first.")
     st.subheader("Background monitoring")
@@ -244,6 +377,9 @@ def alert_settings(rows):
 
 def render():
     st.header("Current positions")
+    if st.session_state.get(SETUP):
+        setup_form(st.session_state[SETUP])
+        st.divider()
     with st.expander("Add existing position / confirmed manual fill"):
         with st.form("ccs_manual_fill",clear_on_submit=True):
             values=inputs("manual")
@@ -256,7 +392,8 @@ def render():
     rows=[r for r in ledger.positions() if r["qty"]]
     if rows:
         import pandas as pd
-        st.dataframe(pd.DataFrame(rows).drop(columns=["realized"]),hide_index=True,use_container_width=True)
+        st.dataframe(pd.DataFrame(rows).drop(columns=["realized"]),hide_index=True,use_container_width=True,
+                     column_config={"avg":st.column_config.NumberColumn("Average ₹",format="₹%.2f"),"strike":st.column_config.NumberColumn("Strike ₹",format="₹%.2f"),"qty":st.column_config.NumberColumn("Quantity",format="%d")})
         plot(rows)
     else:
         st.caption("No confirmed open positions. Enter existing holdings and F&O legs once.")

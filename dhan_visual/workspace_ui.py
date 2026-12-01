@@ -82,7 +82,8 @@ def render_historical_shortlist():
                 record("Local","cache_hit")
             if st.session_state.get("ccs_show_saved_shortlist"):
                 frame=pd.DataFrame(snap["rows"])
-                st.dataframe(frame,hide_index=True,use_container_width=True)
+                from .table_layout import financial_column_config
+                st.dataframe(frame,hide_index=True,use_container_width=True,column_config=financial_column_config(frame))
                 st.download_button("Download saved shortlist CSV",frame.to_csv(index=False),"ccs-shortlist.csv",key="ccs_saved_shortlist_csv")
 
 
