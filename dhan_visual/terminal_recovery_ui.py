@@ -13,10 +13,14 @@ def terminal_watchdog():
     if os.name!="posix" or not local.enrolled():
         return
     previous=st.session_state.get(STATUS)
-    current=local.recover()
+    before=local.health()
+    current=local.recover() if before=="stopped" else before
     st.session_state[STATUS]=current
-    if previous is not None and (previous=="ready")!=(current=="ready"):
-        st.session_state[NONCE]=time.monotonic_ns()
+    recovered=before=="stopped" and current=="ready"
+    changed=previous is not None and previous!=current
+    if recovered or changed:
+        if recovered or current=="ready":
+            st.session_state[NONCE]=time.monotonic_ns()
         if st.session_state.get("ccs_selective_page")=="Terminal":
             st.rerun(scope="app")
 
@@ -28,7 +32,7 @@ def render_terminal():
         current=local.recover() if local.enrolled() else local.health()
         st.session_state[STATUS]=current
         if current=="ready":
-            st.success("Local terminal connected · password required")
+            st.success("Local terminal available · password protected")
         else:
             messages={
                 "stopped":"Terminal is stopped. Enable automatic recovery below.",
