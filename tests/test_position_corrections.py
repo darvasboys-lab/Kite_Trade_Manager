@@ -17,6 +17,9 @@ class PositionCorrectionTests(unittest.TestCase):
         ledger.correct_fill(row["id"],row,("TEST","Equity","",0.,"Buy",120,101.),path=p)
         self.assertEqual(ledger.positions(p)[0]["qty"],120)
         self.assertFalse(ledger.plans(p)["TEST"]["enabled"])
+        self.assertTrue(ledger.plan_needs_review("TEST",p))
+        with self.assertRaises(ValueError):
+            ledger.set_direction_alerts("TEST",True,True,p)
         with self.assertRaises(ValueError):
             ledger.correct_fill(row["id"],row,path=p)
         updated=ledger.fills(path=p)[0]

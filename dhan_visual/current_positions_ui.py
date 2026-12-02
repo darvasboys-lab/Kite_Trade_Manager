@@ -330,12 +330,18 @@ def alert_settings(rows):
                 if item["remaining"]:
                     trigger=f"₹{item['trigger']:,.2f}" if item["trigger"] is not None else "Strike ceiling reached"
                     st.caption(f"Batch {item['batch']} · {item['remaining']} shares remaining · {trigger}")
+            needs_review=ledger.plan_needs_review(sym)
+            if needs_review:
+                st.warning("Position changed. Review and save the complete batch plan above before enabling alerts.")
             with st.form("ccs_direction_"+sym):
                 buy=st.checkbox("Buying alerts",value=bool(policy["buy_alert"]))
                 reduce=st.checkbox("Reduction alerts",value=bool(policy["reduce_alert"]))
-                if st.form_submit_button("Save notification preferences"):
-                    ledger.set_direction_alerts(sym,buy,reduce)
-                    st.success("Notification preferences saved.")
+                if st.form_submit_button("Save notification preferences",disabled=needs_review):
+                    try:
+                        ledger.set_direction_alerts(sym,buy,reduce)
+                        st.success("Notification preferences saved.")
+                    except (ValueError,sqlite3.Error,OSError) as exc:
+                        st.error(str(exc))
         else:
             with st.form("ccs_plan_"+sym):
                 anchor=st.number_input("First batch average (fixed ₹)",min_value=.01,value=float(p.get("anchor",avg)),format="%.2f")
@@ -409,6 +415,8 @@ def _go(view,symbol=None):
     st.session_state[VIEW]=view
     if symbol is not None:
         st.session_state[SELECTED]=symbol
+        for key in ("ccs_call_symbol","ccs_history_symbol","ccs_position_plot_symbol"):
+            st.session_state.pop(key,None)
 
 
 def overview(rows):
@@ -513,6 +521,35 @@ def manage_calls(rows):
     shares=ledger.equity_qty(rows,symbol)
     calls=[r for r in chosen if r["kind"]=="CE" and r["qty"]<0]
     st.caption(f"Confirmed equity: {shares:,} shares · Open short calls: {sum(-r['qty'] for r in calls):,} units")
+    if calls:
+        with st.expander("Current sold CE quotes"):
+            access=connected_fyers()
+            if st.button("Fetch current CE prices",disabled=not access or not market_session.is_refresh_open(),key="ccs_call_marks_"+symbol):
+                from .fyers_readonly import fetch_strategy_expiries,fetch_strategy_chain
+                marks={}
+                try:
+                    months=sorted({r["expiry"] for r in calls})
+                    verified=fetch_strategy_expiries(access,symbol,months)
+                    for month in months:
+                        if month not in verified:
+                            continue
+                        chain=fetch_strategy_chain(access,symbol,month,verified[month][0])
+                        for r in calls:
+                            if r["expiry"]==month:
+                                record=chain.get((r["strike"],"CE"),{})
+                                marks[(month,r["strike"])]=record.get("ltp")
+                    st.session_state["ccs_ce_marks_"+symbol]=(datetime.now(IST).isoformat(timespec="seconds"),marks)
+                except (FyersDataError,ValueError,OSError) as exc:
+                    st.error(str(exc))
+            saved=st.session_state.get("ccs_ce_marks_"+symbol)
+            if saved:
+                when,marks=saved
+                st.caption("FYERS snapshot "+when+" · LTP, not a guaranteed buyback price")
+                for r in calls:
+                    mark=marks.get((r["expiry"],r["strike"]))
+                    st.write(f"{r['expiry']} · {r['strike']:,.2f} CE · "+(f"₹{mark:,.2f}" if mark is not None else "Unavailable"))
+            else:
+                st.caption("On-demand during refresh hours only. No background option-chain polling.")
     action=st.radio("Call management",["Add sold CE"]+(["Buy back CE","Roll over CE"] if calls else []),horizontal=True,key="ccs_call_action")
     close=None
     old=None
@@ -566,11 +603,12 @@ def review_batch_plan(rows):
             step=st.number_input("Price step (%)",min_value=.1,max_value=5.,value=float(p.get("step",1.)),format="%.2f")
             strikes=sorted({r["strike"] for r in rows if r["symbol"]==sym and r["kind"]=="CE" and r["qty"]<0})
             strike=st.selectbox("Optional call strike ceiling",[0.]+strikes,format_func=lambda s: f"₹{s:,.2f}" if s else "No call ceiling")
+            mode=st.radio("Buy target spacing",["Fixed percentage steps","Spread to 0.50% below strike"])
             buy=st.checkbox("Enable buying alerts",value=False)
             reduce=st.checkbox("Enable reduction alerts",value=False)
-            if st.form_submit_button("Save reviewed fixed-step plan"):
+            if st.form_submit_button("Save reviewed batch plan"):
                 try:
-                    ledger.revise_batch_plan(sym,int(total),int(done),int(target),anchor,step,buy,reduce,strike=strike)
+                    ledger.revise_batch_plan(sym,int(total),int(done),int(target),anchor,step,buy,reduce,strike=strike,mode="strike" if mode.startswith("Spread") else "fixed")
                     st.rerun()
                 except (ValueError,sqlite3.Error,OSError) as exc:
                     st.error(str(exc))

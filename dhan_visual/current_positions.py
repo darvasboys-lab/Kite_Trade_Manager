@@ -160,6 +160,8 @@ def save_plan(symbol,anchor,batch,max_batches,step,enabled,path=None):
         raise ValueError("Invalid batch alert settings.")
     with db(path) as con:
         con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 1 FROM settings WHERE key=?",("review_plan:"+symbol,)).fetchone():
+            raise ValueError("Review and save the full batch plan before enabling alerts.")
         if con.execute("SELECT 1 FROM batch_policy WHERE symbol=?",(symbol,)).fetchone():
             raise ValueError("This stock uses a configured batch ladder. Change its directional alerts in Current Positions.")
         old=con.execute("SELECT * FROM plans WHERE symbol=?",(symbol,)).fetchone()
@@ -404,6 +406,8 @@ def setup_position(symbol,batches,total,target_qty,step,buy_alert,reduce_alert,
 def set_direction_alerts(symbol,buy,reduce,path=None):
     with db(path) as con:
         con.execute("BEGIN IMMEDIATE")
+        if (buy or reduce) and con.execute("SELECT 1 FROM settings WHERE key=?",("review_plan:"+symbol,)).fetchone():
+            raise ValueError("Review and save the full batch plan before enabling alerts.")
         con.execute("UPDATE batch_policy SET buy_alert=?,reduce_alert=? WHERE symbol=?",(int(bool(buy)),int(bool(reduce)),symbol))
         con.execute("UPDATE plans SET enabled=? WHERE symbol=?",(int(bool(buy or reduce)),symbol))
         for direction,enabled in (("add",buy),("reduce",reduce)):
@@ -425,6 +429,8 @@ def fills(symbol=None,path=None):
 def _invalidate_plan(con,symbol):
     # Corrections and call changes can invalidate opening batches or strike ceilings.
     # Preserve history, but require an explicit review before sending further advice.
+    if con.execute("SELECT 1 FROM plans WHERE symbol=?",(symbol,)).fetchone():
+        con.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",("review_plan:"+symbol,"1"))
     con.execute("UPDATE plans SET enabled=0,revision=revision+1 WHERE symbol=?",(symbol,))
     con.execute("UPDATE batch_policy SET buy_alert=0,reduce_alert=0 WHERE symbol=?",(symbol,))
     con.execute("UPDATE alert_delivery SET state='cancelled' WHERE state='pending' AND alert_id IN (SELECT id FROM alerts WHERE symbol=?)",(symbol,))
@@ -473,7 +479,7 @@ def record_call(symbol,expiry,strike,qty,premium,*,close=None,path=None):
         _invalidate_plan(con,symbol)
 
 
-def revise_batch_plan(symbol,total,done,target,anchor,step,buy,reduce,*,strike=0.,path=None):
+def revise_batch_plan(symbol,total,done,target,anchor,step,buy,reduce,*,strike=0.,mode="fixed",path=None):
     """Explicitly rebase a reviewed advisory ladder on confirmed shares."""
     if not 2<=total<=20 or not 1<=done<=total or not math.isfinite(anchor) or anchor<=0 or not .1<=step<=5 or step*(total-1)>=100:
         raise ValueError("Invalid batch settings.")
@@ -487,9 +493,17 @@ def revise_batch_plan(symbol,total,done,target,anchor,step,buy,reduce,*,strike=0
             matching=sum(-r["qty"] for r in rows if r["symbol"]==symbol and r["kind"]=="CE" and r["qty"]<0 and r["strike"]==strike)
             if matching!=target:
                 raise ValueError("Selected call strike must cover the target share quantity.")
+        if mode not in ("fixed","strike") or (mode=="strike" and (not strike or strike*.995<=anchor)):
+            raise ValueError("Strike ladder requires a ceiling above the reviewed first-batch reference.")
         _invalidate_plan(con,symbol)
+        con.execute("DELETE FROM settings WHERE key=?",("review_plan:"+symbol,))
         old=con.execute("SELECT revision FROM plans WHERE symbol=?",(symbol,)).fetchone()
         revision=old[0] if old else 1
         batch=max(1,math.ceil((target-qty)/max(1,total-done)))
         con.execute("INSERT OR REPLACE INTO plans VALUES(?,?,?,?,?,?,?)",(symbol,anchor,batch,total,step,int(bool(buy or reduce)),revision))
-        con.execute("INSERT OR REPLACE INTO batch_policy VALUES(?,?,?,?,?,?,?,?)",(symbol,qty,done,target,strike,"fixed",int(bool(buy)),int(bool(reduce))))
+        con.execute("INSERT OR REPLACE INTO batch_policy VALUES(?,?,?,?,?,?,?,?)",(symbol,qty,done,target,strike,mode,int(bool(buy)),int(bool(reduce))))
+
+
+def plan_needs_review(symbol,path=None):
+    with db(path) as con:
+        return bool(con.execute("SELECT 1 FROM settings WHERE key=?",("review_plan:"+symbol,)).fetchone())
