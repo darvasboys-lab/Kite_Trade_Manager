@@ -375,11 +375,22 @@ def plot(rows):
     references=[l.strike for l in legs if l.strike>0]+[l.price for l in legs if l.kind in ("Equity","Futures")]
     cmp,cmp_caption=payoff_quote(symbol)
     anchor=cmp if cmp is not None else (max(references) if references else 100.)
-    lo=max(0.,min([anchor]+references)*.7)
-    hi=max([anchor]+references)*1.3
     summary=payoff_summary(legs)
     roots=summary["breakevens"]
-    points=sorted({lo,hi,anchor,*[r for r in roots if lo<=r<=hi],*[l.strike for l in legs if l.strike>0],*[lo+(hi-lo)*i/100 for i in range(101)]})
+    chart_view=st.selectbox("Chart zoom",["Focused (±10%)","Wide (±20%)","Full range"],
+                            key="ccs_position_payoff_zoom")
+    if chart_view=="Full range":
+        bounds=[anchor]+references+[r for r in roots if math.isfinite(r) and r>0]
+        lo=max(0.,min(bounds)*.7)
+        hi=max(bounds)*1.3
+    else:
+        fraction=.10 if chart_view=="Focused (±10%)" else .20
+        lo=anchor*(1-fraction)
+        hi=anchor*(1+fraction)
+    # Only visible points contribute to y-axis autorange in magnified views.
+    points=sorted({lo,hi,anchor,*[r for r in roots if lo<=r<=hi],
+                   *[l.strike for l in legs if lo<=l.strike<=hi and l.strike>0],
+                   *[lo+(hi-lo)*i/100 for i in range(101)]})
     fig=go.Figure(go.Scatter(x=points,y=[payoff(legs,x) for x in points],mode="lines",line=dict(color="#268463",width=3)))
     fig.data[0].name="Combined payoff"
     fig.data[0].showlegend=True
@@ -396,10 +407,10 @@ def plot(rows):
         fig.add_vline(x=cmp,line_dash="dash",line_width=2,line_color=cmp_color,
                       annotation_text=f"{cmp_label} ₹{cmp:,.2f}",annotation_position="top",
                       annotation_font_color=cmp_color,annotation_font_size=11)
-    fig.update_layout(legend=dict(orientation="h",y=-.23),hovermode="x unified",dragmode=False,
+    fig.update_layout(legend=dict(orientation="h",x=.5,xanchor="center",y=-.18),hovermode="x unified",dragmode=False,
                       autosize=True,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)")
-    fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=380,
-                      margin=dict(l=4,r=5,t=30,b=65),xaxis_title="Stock price at expiry (₹)",yaxis_title="P&L (₹)")
+    fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=520,
+                      margin=dict(l=12,r=12,t=38,b=90),xaxis_title="Stock price at expiry (₹)",yaxis_title="P&L (₹)")
     fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,range=[lo,hi],nticks=5,automargin=True)
     fig.update_yaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,automargin=True)
     fig.update_traces(hovertemplate="Price ₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra></extra>")
@@ -530,9 +541,10 @@ def trade_style():
 [class*="st-key-ccs_trade_actions_"] button{min-height:40px!important;padding:5px 3px!important}
 [class*="st-key-ccs_trade_actions_"] button p{font-size:12px!important;white-space:normal!important}
 @media(max-width:760px){
-.stApp .block-container:has(.st-key-ccs_position_payoff_chart){max-width:none!important}
-.stApp .st-key-ccs_position_payoff_chart{width:calc(100% + 20px)!important;max-width:none!important;margin-inline:-10px!important;min-width:0!important}
-.stApp .st-key-ccs_position_payoff_chart [data-testid="stPlotlyChart"]{width:100%!important;max-width:100%!important;min-width:0!important}
+.stApp .block-container:has(.st-key-ccs_position_payoff_chart){box-sizing:border-box!important;width:100%!important;max-width:100%!important;padding-inline:8px!important;margin-inline:auto!important;min-width:0!important}
+.stApp .st-key-ccs_position_payoff_chart{box-sizing:border-box!important;width:100%!important;max-width:100%!important;margin-inline:auto!important;min-width:0!important;align-self:center!important}
+.stApp .st-key-ccs_position_payoff_chart [data-testid="stPlotlyChart"]{box-sizing:border-box!important;width:100%!important;max-width:100%!important;min-width:0!important;margin-inline:auto!important}
+.stApp .st-key-ccs_position_payoff_chart [data-testid="stVerticalBlock"]{min-width:0!important;max-width:100%!important}
 }
 @media(max-width:640px){.ccs-trade-head{padding:12px}.ccs-trade-grid{gap:6px}.ccs-trade-tile{padding:9px}.ccs-trade-contract{grid-template-columns:minmax(0,1fr) minmax(0,.65fr)}}
 </style>""",unsafe_allow_html=True)
