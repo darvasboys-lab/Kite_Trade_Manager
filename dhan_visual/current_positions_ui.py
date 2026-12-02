@@ -279,7 +279,9 @@ def review_gmail():
 
 
 def payoff_quote(symbol):
-    """Fetch just the selected stock, independently of enabled alert plans."""
+    """FYERS first; indicative Yahoo fallback for the selected stock only."""
+    from .screener import fetch_yahoo_quotes
+
     cached=dict(st.session_state.get(PAYOFF_QUOTES,{}))
     attempts=dict(st.session_state.get(PAYOFF_ATTEMPTS,{}))
     record=cached.get(symbol)
@@ -288,34 +290,72 @@ def payoff_quote(symbol):
     access=connected_fyers() if open_now else None
     job=st.session_state.get("ccs_mobile_refresh_job")
     busy=bool(job and job.get("future") and not job["future"].done())
-    age=float("inf")
-    if record:
+
+    def quote_time(stamp):
         try:
-            age=(now-datetime.fromisoformat(record[1])).total_seconds()
+            parsed=datetime.fromisoformat(stamp)
+            return parsed.astimezone(IST) if parsed.tzinfo else parsed.replace(tzinfo=IST)
         except (ValueError,TypeError):
+            return None
+
+    def candidate(quote,source):
+        try:
+            price=float(quote.price)
+            stamp=quote_time(quote.timestamp)
+            if math.isfinite(price) and price>0 and stamp and stamp<=datetime.now(IST):
+                return (price,quote.timestamp,source)
+        except (AttributeError,ValueError,TypeError,OverflowError):
             pass
-    if (open_now and access and access.valid() and not busy and age>=60
+        return None
+
+    def age_of(item):
+        stamp=quote_time(item[1]) if item else None
+        return (datetime.now(IST)-stamp).total_seconds() if stamp else float("inf")
+
+    age=age_of(record)
+    source=record[2] if record and len(record)>2 else "FYERS"
+    if (open_now and not busy and (age>=60 or source!="FYERS")
             and time.monotonic()-attempts.get(symbol,-1e9)>=60):
         attempts[symbol]=time.monotonic()
         st.session_state[PAYOFF_ATTEMPTS]=attempts
-        try:
-            quote=fetch_cash_quotes(access,[symbol]).get(symbol)
-            if quote and math.isfinite(float(quote.price)) and float(quote.price)>0:
-                record=(float(quote.price),quote.timestamp)
-                cached[symbol]=record
-                st.session_state[PAYOFF_QUOTES]=cached
-                age=(datetime.now(IST)-datetime.fromisoformat(record[1])).total_seconds()
-        except (FyersDataError,OSError,ValueError,TypeError):
-            pass
+        fresh=None
+        if access and access.valid():
+            try:
+                quote=fetch_cash_quotes(access,[symbol]).get(symbol)
+                fresh=candidate(quote,"FYERS")
+            except (FyersDataError,OSError,ValueError,TypeError):
+                pass
+        if fresh and age_of(fresh)<120:
+            record=fresh
+        else:
+            choices=[item for item in (record,fresh) if item and quote_time(item[1])]
+            try:
+                quotes,_=fetch_yahoo_quotes([symbol],batch_size=1)
+                quote=quotes.get(symbol)
+                fallback=candidate(quote,quote.source) if quote else None
+                if fallback:
+                    choices.append(fallback)
+            except (ImportError,OSError,ValueError,TypeError,RuntimeError):
+                pass
+            if choices:
+                record=max(choices,key=lambda item:quote_time(item[1]))
+        if record:
+            cached[symbol]=record
+            st.session_state[PAYOFF_QUOTES]=cached
+
     if not record:
         return None,"CMP unavailable"
-    fresh=open_now and bool(access and access.valid()) and 0<=age<120
-    label="CMP" if fresh else "Last CMP"
-    try:
-        stamp=datetime.fromisoformat(record[1]).astimezone(IST).strftime("%d %b %H:%M IST")
-    except (ValueError,TypeError):
-        stamp="Time unavailable"
-    return record[0],f"{label} ₹{record[0]:,.2f} · FYERS · {stamp}"
+    source=record[2] if len(record)>2 else "FYERS"
+    age=age_of(record)
+    if source=="FYERS" and open_now and 0<=age<120:
+        label="CMP"
+    elif source.startswith("Yahoo") and "daily" not in source and open_now and 0<=age<1800:
+        label="Indicative CMP"
+    else:
+        label="Last CMP"
+    stamp=quote_time(record[1])
+    shown=stamp.strftime("%d %b %H:%M IST") if stamp else "Time unavailable"
+    return record[0],f"{label} ₹{record[0]:,.2f} · {source} · {shown}"
 
 
 @st.fragment(run_every="60s")
@@ -351,7 +391,7 @@ def plot(rows):
         if lo<=root<=hi:
             fig.add_vline(x=root,line_dash="dot",line_color="#8793a5")
     if cmp is not None:
-        cmp_label="CMP" if cmp_caption.startswith("CMP ") else "Last CMP"
+        cmp_label=cmp_caption.split(" ₹",1)[0]
         cmp_color="#79b9ff" if st.session_state.get("ccs_dark_mode") else "#2563eb"
         fig.add_vline(x=cmp,line_dash="dash",line_width=2,line_color=cmp_color,
                       annotation_text=f"{cmp_label} ₹{cmp:,.2f}",annotation_position="top",
