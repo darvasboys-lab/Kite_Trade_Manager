@@ -560,12 +560,12 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 .stApp .st-key-ccs_ios_dock :is([data-testid="stColumn"],[data-testid="stButton"],[data-testid="stLinkButton"],[data-testid="stElementContainer"]) {
   width:100% !important; min-width:0 !important; max-width:100% !important;
 }
-.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button,
 /* Bold numeric and title labels without requiring Plotly 6 font-weight support. */
 .stApp [data-testid="stPlotlyChart"] :is(.xtick,.ytick) text,
 .stApp [data-testid="stPlotlyChart"] :is(.xtitle,.ytitle) {
   font-weight:700 !important;
 }
+.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button,
 .stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a {
   box-sizing:border-box !important; display:flex !important;
   flex-direction:column !important; flex-wrap:nowrap !important;
