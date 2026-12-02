@@ -400,9 +400,13 @@ if phone and not legacy:
             (primary_pages[3], "Trades", ":material/work_outline:", "Manage Trade"),
             (primary_pages[4], "Settings", ":material/settings:", "Settings"),
         ]
-        dock = st.columns(len(dock_pages), gap="small")
+        dock = st.columns(len(dock_pages)+1, gap="small")
         for i, (target, label, icon, full_label) in enumerate(dock_pages):
             dock[i].button(label, icon=icon, key=f"ccs_ios_nav_{i}",
                            type="primary" if page == target else "secondary",
                            use_container_width=True, help=full_label,
                            on_click=navigate, args=(target,))
+        # Separate browser tab survives Streamlit restarts; never proxy shell traffic.
+        dock[-1].link_button("Terminal", "http://127.0.0.1:7681",
+                             icon=":material/terminal:", use_container_width=True,
+                             help="Open password-protected local Termux terminal in a new tab")
