@@ -359,8 +359,8 @@ def _mobile_card_face(row, symbol, *, home=False, strike="—"):
             f'<div><b>{escape(symbol)}</b><small>{escape(strike)}</small></div>'
             f'<strong>{escape(card_value(row.get("CMP (₹)"), "CMP (₹)"))}</strong></div>'
             '<div class="ccs-ios-saved-tiles">'
-            f'<div><small>5% OTM CE</small><strong>{escape(card_value(row.get("5%+ OTM CE (%)"), "5%+ OTM CE (%)"))}</strong></div>'
-            f'<div><small>STRADDLE</small><strong>{escape(card_value(row.get("Straddle (%)"), "Straddle (%)"))}</strong></div></div>'
+            f'<div class="ccs-opportunity-straddle"><small>STRADDLE</small><strong>{escape(card_value(row.get("Straddle (%)"), "Straddle (%)"))}</strong></div>'
+            f'<div class="ccs-opportunity-ce"><small>5% OTM CE</small><strong>{escape(card_value(row.get("5%+ OTM CE (%)"), "5%+ OTM CE (%)"))}</strong></div></div>'
             f'<div class="ccs-ios-foot"><span>{escape(size_text)}</span><span>Lot {escape(lot)}</span></div>'
         )
     primary = ("CMP (₹)", "Futures Price (₹)", "Futures vs CMP (%)",
