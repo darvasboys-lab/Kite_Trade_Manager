@@ -54,6 +54,7 @@ gmail_trade_ui.handle_return()
 handle_fyers_local_return()
 gmail_trade_ui.scan_heartbeat()
 from dhan_visual import current_positions_ui
+current_positions_ui.trade_style()
 current_positions_ui.heartbeat()
 
 # Default is a genuine lazy workspace: only the selected page executes.
@@ -169,7 +170,6 @@ else:
 
 if manage is not None:
     with manage:
-        current_positions_ui.trade_style()
         current_positions_ui.trade_head("Trade workspace","Position management and strategy planning · read-only broker access")
         section = st.radio("Manage Trade", ["Strategy planning", "Current positions"], horizontal=True,
                            key="ccs_positions_section", label_visibility="collapsed")

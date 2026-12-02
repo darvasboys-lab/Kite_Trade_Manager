@@ -456,6 +456,9 @@ def _choose_stock(rows,key):
 
 def _go(view,symbol=None):
     st.session_state[VIEW]=view
+    if view=="Add / edit":
+        st.session_state["ccs_edit_mode"]="Edit trade" if symbol is not None else "Add trade"
+        st.session_state.pop("manual_symbol",None)
     if symbol is not None:
         st.session_state[SELECTED]=symbol
         for key in ("ccs_call_symbol","ccs_history_symbol","ccs_position_plot_symbol"):
@@ -516,6 +519,8 @@ def edit_entries():
     trade_head("Position editor","Add confirmed trades or correct recorded entries. No broker orders.")
     history=ledger.fills()
     modes=["Add trade"]+(["Edit trade","Remove entry"] if history else [])
+    if st.session_state.get("ccs_edit_mode") not in modes:
+        st.session_state["ccs_edit_mode"]="Add trade"
     mode=st.radio("Action",modes,horizontal=True,key="ccs_edit_mode",label_visibility="collapsed")
     if mode=="Add trade":
         _add_trade(preferred)
@@ -524,13 +529,39 @@ def edit_entries():
     _edit_trade(history,preferred,mode)
 
 
+def _editor_kind(key,draft=None):
+    draft=draft or {}
+    kinds=["Equity","CE","PE","Futures"]
+    return st.selectbox("Instrument",kinds,index=kinds.index(draft.get("kind","Equity")),key=key+"_instrument")
+
+
+def _editor_fields(key,kind,draft=None):
+    draft=draft or {}
+    symbol=st.text_input("NSE stock symbol",value=draft.get("symbol",""),key=key+"_symbol").strip().upper()
+    side=st.radio("Execution side",["Buy","Sell"],index=int(draft.get("side")=="Sell"),horizontal=True,key=key+"_side")
+    expiry=""
+    strike=0.
+    if kind!="Equity":
+        expiry=st.text_input("Expiry month (e.g. DEC-26)",value=draft.get("expiry",""),key=key+"_expiry").strip().upper()
+    if kind in ("CE","PE"):
+        strike=st.number_input("Strike (₹)",min_value=.01,value=float(draft["strike"]) if draft.get("strike",0)>0 else None,step=.05,format="%.2f",key=key+"_strike")
+    qty=st.number_input("Executed shares / units",min_value=1,value=int(draft["qty"]) if draft.get("qty") else None,step=1,key=key+"_qty")
+    price=st.number_input("Execution price per unit (₹)",min_value=.01,value=float(draft["price"]) if draft.get("price") else None,step=.05,format="%.2f",key=key+"_price")
+    return symbol,kind,expiry,strike,side,qty,price
+
+
+def _editor_complete(values):
+    return values[3] is not None and values[5] is not None and values[6] is not None
+
+
 def _add_trade(preferred):
-    with st.form("ccs_manual_fill",clear_on_submit=True):
-        values=inputs("manual",{"symbol":preferred,"price":.01})
+    kind=_editor_kind("manual")
+    with st.form("ccs_manual_fill_"+kind,clear_on_submit=True):
+        values=_editor_fields("manual",kind,{"symbol":preferred})
         confirmed=st.checkbox("Actual executed trade, not a planned order")
-        if st.form_submit_button("Save confirmed position",use_container_width=True):
-            if not confirmed:
-                st.warning("Confirm the actual execution.")
+        if st.form_submit_button("Save confirmed position",use_container_width=True,type="primary"):
+            if not confirmed or not _editor_complete(values):
+                st.warning("Enter all required details and confirm the actual execution.")
             else:
                 try:
                     if values[1]=="CE" and values[4]=="Sell":
@@ -553,12 +584,14 @@ def _edit_trade(history,preferred,mode):
     row=entries[fill_id]
     trade_contract(f"{row['side']} {row['kind']}",f"Execution #{fill_id} · {row['source']}",f"₹{row['price']:,.2f}")
     if mode=="Edit trade":
-        with st.form("ccs_edit_"+str(fill_id)):
-            values=inputs("edit_"+str(fill_id),row)
+        key="edit_"+str(fill_id)
+        kind=_editor_kind(key,row)
+        with st.form("ccs_edit_"+str(fill_id)+"_"+kind):
+            values=_editor_fields(key,kind,row)
             confirmed=st.checkbox("Confirm this correction to the recorded execution")
-            if st.form_submit_button("Save correction"):
-                if not confirmed:
-                    st.warning("Confirm correction first.")
+            if st.form_submit_button("Save correction",use_container_width=True,type="primary"):
+                if not confirmed or not _editor_complete(values):
+                    st.warning("Complete the execution details and confirm the correction.")
                 else:
                     try:
                         ledger.correct_fill(fill_id,row,values)
@@ -568,7 +601,7 @@ def _edit_trade(history,preferred,mode):
     else:
         with st.form("ccs_void_"+str(fill_id)):
             confirmed=st.checkbox("This entry is incorrect; remove it from the position calculation")
-            if st.form_submit_button("Remove incorrect entry"):
+            if st.form_submit_button("Remove incorrect entry",use_container_width=True):
                 if not confirmed:
                     st.warning("Confirm removal first.")
                 else:
@@ -623,7 +656,10 @@ def manage_calls(rows):
                     st.write(f"{r['expiry']} · {r['strike']:,.2f} CE · "+(f"₹{mark:,.2f}" if mark is not None else "Unavailable"))
             else:
                 st.caption("On-demand during refresh hours only. No background option-chain polling.")
-    action=st.radio("Call management",["Add sold CE"]+(["Buy back CE","Roll over CE"] if calls else []),horizontal=True,key="ccs_call_action")
+    actions=["Add sold CE"]+(["Buy back CE","Roll over CE"] if calls else [])
+    if st.session_state.get("ccs_call_action") not in actions:
+        st.session_state["ccs_call_action"]="Add sold CE"
+    action=st.radio("Call management",actions,horizontal=True,key="ccs_call_action",label_visibility="collapsed")
     close=None
     old=None
     if action!="Add sold CE":
@@ -646,7 +682,7 @@ def manage_calls(rows):
             units=int(lot*lots) if lot else None
             price=st.number_input("Actual premium received per unit (₹)",min_value=.01,value=None,step=.05,format="%.2f")
         confirmed=st.checkbox("I confirm these are actual completed executions")
-        if st.form_submit_button("Save confirmed CE execution",use_container_width=True):
+        if st.form_submit_button("Save confirmed CE execution",use_container_width=True,type="primary"):
             if not confirmed or (close and close[-1] is None) or (action!="Buy back CE" and (units is None or strike is None or price is None)):
                 st.warning("Enter and confirm all execution details.")
             else:
@@ -688,7 +724,6 @@ def review_batch_plan(rows):
 
 
 def render():
-    trade_style()
     if st.session_state.get(SETUP):
         setup_form(st.session_state[SETUP])
         page_footer("04.2")
