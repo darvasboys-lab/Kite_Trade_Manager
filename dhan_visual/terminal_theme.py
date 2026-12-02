@@ -127,7 +127,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button { background:var(--atm-bg) !important; color:var(--blue) !important; }
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button p { color:var(--blue) !important; }
 .st-key-ccs_ios_dock { position:fixed !important; z-index:1000; bottom:0; left:0; right:0; padding:8px 4px max(12px,env(safe-area-inset-bottom)); background:var(--surface); border-top:1px solid var(--border); }
-.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(5,minmax(0,1fr)); gap:0 !important; }
+.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(7,minmax(0,1fr)); gap:0 !important; }
 .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width:0 !important; width:100% !important; }
 .st-key-ccs_ios_dock button { min-height:52px !important; padding:4px 0 !important; border:0 !important; border-radius:9px !important; background:transparent !important; color:var(--muted) !important; }
 .st-key-ccs_ios_dock button[kind="primary"] { background:var(--tint) !important; color:var(--text) !important; }
@@ -358,7 +358,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
    padding:6px 5px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
  }
  .block-container .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
-   display:grid !important; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px !important;
+   display:grid !important; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px !important;
  }
  .block-container .st-key-ccs_ios_dock button {
    width:100% !important; height:auto !important; min-height:52px !important;
@@ -369,8 +369,8 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
    flex-direction:column !important; align-items:center !important; gap:3px !important;
  }
  .block-container .st-key-ccs_ios_dock button p {
-   font-size:clamp(9px,2.6vw,11px) !important; line-height:1.2 !important;
-   white-space:normal !important; text-align:center;
+   font-size:clamp(8px,2.2vw,10px) !important; line-height:1.2 !important;
+   white-space:normal !important; overflow-wrap:anywhere !important; text-align:center;
  }
  .block-container .st-key-ccs_ios_dock button [data-testid="stIconMaterial"] { font-size:21px !important; }
 }
