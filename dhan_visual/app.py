@@ -393,10 +393,10 @@ if phone and not legacy:
     with st.container(key="ccs_ios_dock"):
         dock_pages = [
             (primary_pages[0], "Home", ":material/home:", "OTM CE Home"),
-            (primary_pages[1], "Screener", ":material/search:", "Market Screener"),
+            (primary_pages[1], "Scan", ":material/search:", "Market Screener"),
             (primary_pages[2], "Strategy", ":material/show_chart:", "Strategy Builder"),
             (primary_pages[3], "Trades", ":material/work_outline:", "Manage Trade"),
-            (INSURANCE_PAGE, "Insurance", ":material/shield:", "Cheap Insurance"),
+            (INSURANCE_PAGE, "Insure", ":material/shield:", "Cheap Insurance"),
             (FUTURES_PAGE, "Futures", ":material/trending_down:", "Discounted Futures"),
             (primary_pages[4], "Settings", ":material/settings:", "Settings"),
         ]
