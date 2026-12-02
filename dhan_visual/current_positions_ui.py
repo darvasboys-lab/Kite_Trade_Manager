@@ -14,6 +14,8 @@ from .ce_eod_remote import IST
 PAGE="▥ Manage Trade"
 LAST="ccs_position_poll"
 QUOTES="ccs_position_quotes"
+PAYOFF_QUOTES="ccs_payoff_quotes"
+PAYOFF_ATTEMPTS="ccs_payoff_quote_attempts"
 NATIVE="ccs_position_native"
 SETUP="ccs_position_setup_context"
 VIEW="ccs_position_view"
@@ -52,6 +54,11 @@ def heartbeat():
             st.session_state[LAST]=time.monotonic()
             prices,alerts=service.monitor_once(access,fetch=fetch_cash_quotes)
             st.session_state[QUOTES]=prices
+            stamp=datetime.now(IST).isoformat(timespec="seconds")
+            cached=dict(st.session_state.get(PAYOFF_QUOTES,{}))
+            cached.update({symbol:(float(price),stamp) for symbol,price in prices.items()
+                           if math.isfinite(float(price)) and float(price)>0})
+            st.session_state[PAYOFF_QUOTES]=cached
             for alert in alerts:
                 deliver(alert)
     except (FyersDataError,sqlite3.Error,OSError,ValueError):
@@ -271,6 +278,47 @@ def review_gmail():
         st.rerun()
 
 
+def payoff_quote(symbol):
+    """Fetch just the selected stock, independently of enabled alert plans."""
+    cached=dict(st.session_state.get(PAYOFF_QUOTES,{}))
+    attempts=dict(st.session_state.get(PAYOFF_ATTEMPTS,{}))
+    record=cached.get(symbol)
+    now=datetime.now(IST)
+    open_now=service.open_for_alerts(now)
+    access=connected_fyers() if open_now else None
+    job=st.session_state.get("ccs_mobile_refresh_job")
+    busy=bool(job and job.get("future") and not job["future"].done())
+    age=float("inf")
+    if record:
+        try:
+            age=(now-datetime.fromisoformat(record[1])).total_seconds()
+        except (ValueError,TypeError):
+            pass
+    if (open_now and access and access.valid() and not busy and age>=60
+            and time.monotonic()-attempts.get(symbol,-1e9)>=60):
+        attempts[symbol]=time.monotonic()
+        st.session_state[PAYOFF_ATTEMPTS]=attempts
+        try:
+            quote=fetch_cash_quotes(access,[symbol]).get(symbol)
+            if quote and math.isfinite(float(quote.price)) and float(quote.price)>0:
+                record=(float(quote.price),quote.timestamp)
+                cached[symbol]=record
+                st.session_state[PAYOFF_QUOTES]=cached
+                age=(datetime.now(IST)-datetime.fromisoformat(record[1])).total_seconds()
+        except (FyersDataError,OSError,ValueError,TypeError):
+            pass
+    if not record:
+        return None,"CMP unavailable"
+    fresh=open_now and bool(access and access.valid()) and 0<=age<120
+    label="CMP" if fresh else "Last CMP"
+    try:
+        stamp=datetime.fromisoformat(record[1]).astimezone(IST).strftime("%d %b %H:%M IST")
+    except (ValueError,TypeError):
+        stamp="Time unavailable"
+    return record[0],f"{label} ₹{record[0]:,.2f} · FYERS · {stamp}"
+
+
+@st.fragment(run_every="60s")
 def plot(rows):
     import plotly.graph_objects as go
     trade_head("Combined payoff","Open equity + selected expiry · before costs")
@@ -285,7 +333,8 @@ def plot(rows):
     if not legs:
         return
     references=[l.strike for l in legs if l.strike>0]+[l.price for l in legs if l.kind in ("Equity","Futures")]
-    anchor=st.session_state.get(QUOTES,{}).get(symbol) or (max(references) if references else 100.)
+    cmp,cmp_caption=payoff_quote(symbol)
+    anchor=cmp if cmp is not None else (max(references) if references else 100.)
     lo=max(0.,min([anchor]+references)*.7)
     hi=max([anchor]+references)*1.3
     summary=payoff_summary(legs)
@@ -301,15 +350,26 @@ def plot(rows):
     for root in roots:
         if lo<=root<=hi:
             fig.add_vline(x=root,line_dash="dot",line_color="#8793a5")
-    fig.update_layout(legend=dict(orientation="h",y=-.23),hovermode="x unified",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)")
+    if cmp is not None:
+        cmp_label="CMP" if cmp_caption.startswith("CMP ") else "Last CMP"
+        cmp_color="#79b9ff" if st.session_state.get("ccs_dark_mode") else "#2563eb"
+        fig.add_vline(x=cmp,line_dash="dash",line_width=2,line_color=cmp_color,
+                      annotation_text=f"{cmp_label} ₹{cmp:,.2f}",annotation_position="top",
+                      annotation_font_color=cmp_color,annotation_font_size=11)
+    fig.update_layout(legend=dict(orientation="h",y=-.23),hovermode="x unified",dragmode=False,
+                      autosize=True,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)")
     fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=380,
-                      margin=dict(l=8,r=12,t=12,b=70),xaxis_title="Stock price at expiry (₹)",yaxis_title="P&L (₹)")
-    fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f")
-    fig.update_yaxes(tickformat=",.2f",hoverformat=",.2f")
+                      margin=dict(l=4,r=5,t=30,b=65),xaxis_title="Stock price at expiry (₹)",yaxis_title="P&L (₹)")
+    fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,range=[lo,hi],nticks=5,automargin=True)
+    fig.update_yaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,automargin=True)
     fig.update_traces(hovertemplate="Price ₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra></extra>")
     money=lambda v: "Unlimited" if math.isinf(v) else f"₹{v:,.2f}"
     trade_tiles([("Maximum profit",money(summary["max_profit"])),("Maximum loss",money(summary["max_loss"])),("Breakeven",", ".join(f"₹{x:,.2f}" for x in roots) or "None"),("Expiry",expiry or "Equity only")])
-    st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False,"responsive":True})
+    st.caption(cmp_caption)
+    with st.container(key="ccs_position_payoff_chart"):
+        st.plotly_chart(fig,use_container_width=True,key="ccs_position_payoff_plot",
+                        config={"displayModeBar":False,"responsive":True,"scrollZoom":False,
+                                "doubleClick":False,"showTips":False,"editable":False})
     st.caption("Expiry scenario for selected month plus equity; excludes other expiries, realised P&L, charges and settlement. Verify expired contracts manually.")
     short=sum(l.units for l in legs if l.kind=="CE" and l.side=="Sell")
     shares=sum(l.units if l.side=="Buy" else -l.units for l in equity)
@@ -429,6 +489,11 @@ def trade_style():
 [class*="st-key-ccs_trade_actions_"] [data-testid="stColumn"]{width:100%!important;min-width:0!important}
 [class*="st-key-ccs_trade_actions_"] button{min-height:40px!important;padding:5px 3px!important}
 [class*="st-key-ccs_trade_actions_"] button p{font-size:12px!important;white-space:normal!important}
+@media(max-width:760px){
+.stApp .block-container:has(.st-key-ccs_position_payoff_chart){max-width:none!important}
+.stApp .st-key-ccs_position_payoff_chart{width:calc(100% + 20px)!important;max-width:none!important;margin-inline:-10px!important;min-width:0!important}
+.stApp .st-key-ccs_position_payoff_chart [data-testid="stPlotlyChart"]{width:100%!important;max-width:100%!important;min-width:0!important}
+}
 @media(max-width:640px){.ccs-trade-head{padding:12px}.ccs-trade-grid{gap:6px}.ccs-trade-tile{padding:9px}.ccs-trade-contract{grid-template-columns:minmax(0,1fr) minmax(0,.65fr)}}
 </style>""",unsafe_allow_html=True)
 
