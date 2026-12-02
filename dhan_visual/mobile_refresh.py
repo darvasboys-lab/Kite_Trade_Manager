@@ -46,7 +46,7 @@ def fetch_cash_batch(access, batch, cancel, check, fetch, report):
     return result
 
 
-def collect(access, available, filters, key, cancel, report):
+def collect(access, available, filters, key, cancel, report, *, force=False):
     from . import selective_scan as s
     from .fyers_readonly import fetch_cash_quotes
     snap = s.new_snapshot(key, filters["expiry"], filters["maximum"],
@@ -54,7 +54,7 @@ def collect(access, available, filters, key, cancel, report):
     today = datetime.now(IST).date()
     snap["scan_day"] = today.isoformat()
     def check():
-        if not market_session.is_refresh_open():
+        if not force and not market_session.is_refresh_open():
             raise FyersDataError("Market closed. Previous data retained.")
         if cancel.is_set() or not access.valid() or datetime.now(IST).date() != today:
             raise FyersDataError("Refresh cancelled or session expired. Previous data retained.")
@@ -119,20 +119,20 @@ def collect(access, available, filters, key, cancel, report):
     return snap
 
 
-def start(access, available, filters, key):
+def start(access, available, filters, key, *, force=False):
     """One process-wide worker, no duplicate queued scans."""
     global CURRENT
     with LOCK:
-        if not market_session.is_refresh_open():
+        if not force and not market_session.is_refresh_open():
             return None
         if CURRENT is not None and not CURRENT.done():
             return None
         cancel = Event()
         job = {"cancel":cancel, "key":key, "filters":dict(filters),
-               "progress":(0,"Preparing refresh")}
+               "progress":(0,"Preparing refresh"), "force":force}
         def report(percent, message):
             job["progress"] = (percent, message)
         job["future"] = POOL.submit(collect, access, list(available), dict(filters),
-                                    key, cancel, report)
+                                    key, cancel, report, **({"force":True} if force else {}))
         CURRENT = job["future"]
         return job
