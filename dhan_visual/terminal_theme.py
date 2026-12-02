@@ -6,12 +6,18 @@ DARK = {
     "border": "#353538", "text": "#f5f5f7", "muted": "#aaaab1",
     "accent": "#e5e5ea", "tint": "#30333b", "blue": "#90bbf2",
     "settings-muted": "#b8b8bf", "atm-bg": "#232d3b", "green": "#51bc8b", "red": "#ff777b",
+    "positions-bg":"#19372d", "positions-border":"#3d705b", "positions-ink":"#c9f4df",
+    "op-neutral-bg":"#28282c", "op-neutral-border":"#414147", "op-neutral-ink":"#e8e8ed",
+    "op-ce-bg":"#19372d", "op-ce-border":"#325d49", "op-ce-ink":"#a2e9c5",
 }
 LIGHT = {
     "page": "#f2f2f7", "surface": "#ffffff", "surface2": "#f2f2f7",
     "border": "#e5e5ea", "text": "#1c1c1e", "muted": "#777780",
     "accent": "#414854", "tint": "#e5e7ed", "blue": "#3769a6",
     "settings-muted": "#62626a", "atm-bg": "#edf2f8", "green": "#27835c", "red": "#d45656",
+    "positions-bg":"#e8f3ed", "positions-border":"#accdbb", "positions-ink":"#164b36",
+    "op-neutral-bg":"#f2f3f5", "op-neutral-border":"#dfe2e6", "op-neutral-ink":"#343941",
+    "op-ce-bg":"#eaf5ee", "op-ce-border":"#c7e0d0", "op-ce-ink":"#176342",
 }
 
 CSS = """
@@ -601,6 +607,48 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 }
 .stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a :is(p,span) {
   color:inherit !important;
+}
+
+
+/* Home shortcut and semantic opportunity tiles. Explicit foreground/background
+   pairs keep the contrast independent of browser or Streamlit appearance. */
+.stApp .st-key-ccs_positions_home button {
+  width:100%!important; min-height:60px!important; padding:13px 16px!important;
+  border-radius:15px!important; background:var(--positions-bg)!important;
+  border:1px solid var(--positions-border)!important;
+  color:var(--positions-ink)!important; text-align:left!important;
+  justify-content:flex-start!important; gap:10px!important;
+  box-shadow:0 2px 6px rgba(0,0,0,.04)!important;
+}
+.stApp .st-key-ccs_positions_home button::after {
+  content:"›"; margin-left:auto; flex:0 0 auto; font-size:25px;
+  line-height:1; color:var(--positions-ink)!important;
+}
+.stApp .st-key-ccs_positions_home button :is(p,strong,span) {
+  color:var(--positions-ink)!important; -webkit-text-fill-color:currentColor!important;
+  opacity:1!important;
+}
+.stApp .st-key-ccs_positions_home button p {
+  font-size:13px!important; line-height:1.45!important; font-weight:500!important;
+  white-space:normal!important; text-align:left!important; margin:0!important;
+}
+.stApp .st-key-ccs_positions_home button strong {font-size:15px!important;font-weight:750!important}
+.stApp .st-key-ccs_positions_home button [data-testid="stIconMaterial"] {
+  font-size:23px!important; flex-shrink:0;
+}
+.stApp .ccs-ios-saved-tiles > .ccs-opportunity-straddle {
+  background:var(--op-neutral-bg)!important; border:1px solid var(--op-neutral-border);
+  color:var(--op-neutral-ink)!important;
+}
+.stApp .ccs-ios-saved-tiles > .ccs-opportunity-ce {
+  background:var(--op-ce-bg)!important; border:1px solid var(--op-ce-border);
+  color:var(--op-ce-ink)!important;
+}
+.stApp .ccs-ios-saved-tiles > :is(.ccs-opportunity-straddle,.ccs-opportunity-ce) :is(small,strong) {
+  color:inherit!important; -webkit-text-fill-color:currentColor!important; opacity:1!important;
+}
+.stApp .ccs-ios-saved-tiles > :is(.ccs-opportunity-straddle,.ccs-opportunity-ce) small {
+  font-weight:650!important; letter-spacing:.2px;
 }
 
 """
