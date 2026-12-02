@@ -35,7 +35,15 @@ def connected_fyers() -> FyersAccess | None:
     access = st.session_state.get("_fyers_access")
     if isinstance(access, FyersAccess) and access.valid():
         return access
-    access = read_access_from_vault()
+    vault = st.session_state.get("_fyers_mobile_vault")
+    access = None
+    if sys.platform != "win32" and isinstance(vault, MobileVault):
+        try:
+            access = vault.access()
+        except (VaultError, FyersDataError):
+            pass
+    if access is None or not access.valid():
+        access = read_access_from_vault()
     if access is not None:
         st.session_state["_fyers_access"] = access
     else:
