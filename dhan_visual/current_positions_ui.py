@@ -78,7 +78,7 @@ def home_shortcut():
     if unread:
         label+=f" · {unread} alerts"
     if st.button(label,key="ccs_positions_home",use_container_width=True,
-                 on_click=lambda:st.session_state.update(ccs_selective_page=PAGE,ccs_positions_section="Current positions")):
+                 on_click=lambda:st.session_state.update({ "ccs_selective_page":PAGE, "ccs_positions_section":"Current positions", VIEW:"Payoff" })):
         st.rerun(scope="app")
 
 
@@ -188,6 +188,8 @@ def setup_form(ctx):
         try:
             ledger.setup_position(sym,entries,int(total),int(target),step,buy,reduce,call=call,mode=mode)
             st.session_state.pop(SETUP,None)
+            st.session_state[VIEW]="Payoff"
+            st.session_state[SELECTED]=sym
             st.session_state["ccs_position_plot_symbol"]=sym
             st.rerun()
         except (ValueError,sqlite3.Error,OSError) as exc:
@@ -729,7 +731,9 @@ def render():
         page_footer("04.2")
         return
     rows=[r for r in ledger.positions() if r["qty"]]
-    views=["Overview","Add / edit","Sold CE","Payoff","Alerts","Gmail"]
+    views=["Payoff","Overview","Add / edit","Sold CE","Alerts","Gmail"]
+    if st.session_state.get(VIEW) not in views:
+        st.session_state[VIEW]="Payoff"
     view=st.radio("Positions section",views,horizontal=True,key=VIEW,label_visibility="collapsed")
     if view=="Overview":
         overview(rows)
@@ -747,4 +751,4 @@ def render():
         alert_settings(rows)
     else:
         review_gmail()
-    page_footer(dict(zip(views,["04.1","04.2","04.3","04.4","04.5","04.6"]))[view])
+    page_footer({"Overview":"04.1","Add / edit":"04.2","Sold CE":"04.3","Payoff":"04.4","Alerts":"04.5","Gmail":"04.6"}[view])
