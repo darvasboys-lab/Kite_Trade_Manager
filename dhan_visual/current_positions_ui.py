@@ -1,6 +1,7 @@
 """Current Positions screen and local advisory notification delivery."""
 import time
 import math
+from html import escape
 import sqlite3
 from datetime import datetime, time as clock_time
 import streamlit as st
@@ -270,6 +271,7 @@ def review_gmail():
 
 def plot(rows):
     import plotly.graph_objects as go
+    trade_head("Combined payoff","Open equity + selected expiry · before costs")
     symbols=sorted({r["symbol"] for r in rows})
     preferred=st.session_state.get(SELECTED)
     symbol=st.selectbox("Stock payoff",symbols,index=symbols.index(preferred) if preferred in symbols else 0,key="ccs_position_plot_symbol")
@@ -284,28 +286,29 @@ def plot(rows):
     anchor=st.session_state.get(QUOTES,{}).get(symbol) or (max(references) if references else 100.)
     lo=max(0.,min([anchor]+references)*.7)
     hi=max([anchor]+references)*1.3
-    points=sorted({lo,hi,anchor,*[l.strike for l in legs if l.strike>0],*[lo+(hi-lo)*i/100 for i in range(101)]})
-    fig=go.Figure(go.Scatter(x=points,y=[payoff(legs,x) for x in points],mode="lines",line=dict(color="#268463")))
+    summary=payoff_summary(legs)
+    roots=summary["breakevens"]
+    points=sorted({lo,hi,anchor,*[r for r in roots if lo<=r<=hi],*[l.strike for l in legs if l.strike>0],*[lo+(hi-lo)*i/100 for i in range(101)]})
+    fig=go.Figure(go.Scatter(x=points,y=[payoff(legs,x) for x in points],mode="lines",line=dict(color="#268463",width=3)))
     fig.data[0].name="Combined payoff"
     fig.data[0].showlegend=True
     equity=[l for l in legs if l.kind=="Equity"]
     if equity and len(equity)<len(legs):
         fig.add_scatter(x=points,y=[payoff(equity,x) for x in points],mode="lines",name="Equity only",line=dict(dash="dash",color="#8793a5"))
     fig.add_hline(y=0,line_dash="dot")
-    fig.update_layout(legend=dict(orientation="h"))
-    fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=330,
-                      margin=dict(l=8,r=8,t=10,b=10),xaxis_title="Expiry stock price (₹)",yaxis_title="Open-position P&L (₹)")
+    for root in roots:
+        if lo<=root<=hi:
+            fig.add_vline(x=root,line_dash="dot",line_color="#8793a5")
+    fig.update_layout(legend=dict(orientation="h",y=-.23),hovermode="x unified",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)")
+    fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=380,
+                      margin=dict(l=8,r=12,t=12,b=70),xaxis_title="Stock price at expiry (₹)",yaxis_title="P&L (₹)")
     fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f")
     fig.update_yaxes(tickformat=",.2f",hoverformat=",.2f")
     fig.update_traces(hovertemplate="Price ₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra></extra>")
-    st.plotly_chart(fig,use_container_width=True)
-    summary=payoff_summary(legs)
-    st.caption("Expiry scenario for selected month plus equity; excludes other expiries, realised P&L, charges and settlement. Verify expired contracts manually.")
-    a,b=st.columns(2)
     money=lambda v: "Unlimited" if math.isinf(v) else f"₹{v:,.2f}"
-    a.metric("Maximum profit",money(summary["max_profit"]))
-    b.metric("Maximum loss",money(summary["max_loss"]))
-    st.caption("Breakeven: "+(", ".join(f"₹{x:.2f}" for x in summary["breakevens"]) or "None"))
+    trade_tiles([("Maximum profit",money(summary["max_profit"])),("Maximum loss",money(summary["max_loss"])),("Breakeven",", ".join(f"₹{x:,.2f}" for x in roots) or "None"),("Expiry",expiry or "Equity only")])
+    st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False,"responsive":True})
+    st.caption("Expiry scenario for selected month plus equity; excludes other expiries, realised P&L, charges and settlement. Verify expired contracts manually.")
     short=sum(l.units for l in legs if l.kind=="CE" and l.side=="Sell")
     shares=sum(l.units if l.side=="Buy" else -l.units for l in equity)
     if short>max(0,shares):
@@ -400,9 +403,49 @@ def alert_settings(rows):
                 st.rerun()
 
 
+def trade_style():
+    st.markdown("""<style>
+.ccs-trade-head{padding:14px 15px;border:1px solid var(--border);border-radius:16px;background:var(--surface);margin:2px 0 8px}
+.ccs-trade-head h3{font-size:21px!important;line-height:1.2;margin:2px 0 5px!important;color:var(--text)!important}
+.ccs-trade-head small,.ccs-trade-sub{font-size:12px;color:var(--muted);line-height:1.4}
+.ccs-trade-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.ccs-trade-tile{min-width:0;padding:10px 11px;border:1px solid var(--border);border-radius:12px;background:var(--surface2)}
+.ccs-trade-tile small{display:block;font-size:11px;color:var(--muted);line-height:1.3}
+.ccs-trade-tile strong{display:block;margin-top:3px;font-size:clamp(15px,4vw,20px);line-height:1.3;color:var(--text);font-weight:680;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ccs-trade-contract{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--border);color:var(--text)}
+.ccs-trade-contract b{font-size:15px;overflow-wrap:anywhere}.ccs-trade-contract small{display:block;font-size:11px;color:var(--muted)}
+.ccs-trade-contract strong{font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ccs-trade-progress{height:5px;background:var(--border);border-radius:5px;overflow:hidden;margin:8px 0 4px}
+.ccs-trade-progress span{display:block;height:100%;background:var(--accent);border-radius:5px}
+.ccs-trade-footer{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--border);padding:12px 2px 6px;margin-top:16px;color:var(--muted);font-size:11px;letter-spacing:.15px}
+.st-key-ccs_position_view [role="radiogroup"],.st-key-ccs_positions_section [role="radiogroup"],.st-key-ccs_call_action [role="radiogroup"],.st-key-ccs_edit_mode [role="radiogroup"]{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px!important}
+.st-key-ccs_positions_section [role="radiogroup"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+:is(.st-key-ccs_position_view,.st-key-ccs_positions_section,.st-key-ccs_call_action,.st-key-ccs_edit_mode) [role="radiogroup"]>label{min-width:0;min-height:40px;border:1px solid var(--border);border-radius:10px;padding:7px 5px!important;background:var(--surface2);justify-content:center;margin:0!important}
+:is(.st-key-ccs_position_view,.st-key-ccs_positions_section,.st-key-ccs_call_action,.st-key-ccs_edit_mode) [role="radiogroup"]>label:has(input:checked){border-color:var(--accent);background:var(--tint)}
+:is(.st-key-ccs_position_view,.st-key-ccs_positions_section,.st-key-ccs_call_action,.st-key-ccs_edit_mode) [role="radiogroup"]>label p{font-size:12px!important;line-height:1.3;overflow-wrap:anywhere}
+[class*="st-key-ccs_trade_actions_"] [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px!important}
+[class*="st-key-ccs_trade_actions_"] [data-testid="stColumn"]{width:100%!important;min-width:0!important}
+[class*="st-key-ccs_trade_actions_"] button{min-height:40px!important;padding:5px 3px!important}
+[class*="st-key-ccs_trade_actions_"] button p{font-size:12px!important;white-space:normal!important}
+@media(max-width:640px){.ccs-trade-head{padding:12px}.ccs-trade-grid{gap:6px}.ccs-trade-tile{padding:9px}.ccs-trade-contract{grid-template-columns:minmax(0,1fr) minmax(0,.65fr)}}
+</style>""",unsafe_allow_html=True)
+
+
+def trade_head(title,subtitle):
+    st.markdown(f'<div class="ccs-trade-head"><h3>{escape(title)}</h3><small>{escape(subtitle)}</small></div>',unsafe_allow_html=True)
+
+
+def trade_tiles(items):
+    cells="".join(f'<div class="ccs-trade-tile"><small>{escape(str(label))}</small><strong>{escape(str(value))}</strong></div>' for label,value in items)
+    st.markdown(f'<div class="ccs-trade-grid">{cells}</div>',unsafe_allow_html=True)
+
+
+def trade_contract(title,detail,value):
+    st.markdown(f'<div class="ccs-trade-contract"><div><b>{escape(title)}</b><small>{escape(detail)}</small></div><strong>{escape(value)}</strong></div>',unsafe_allow_html=True)
+
+
 def page_footer(code):
-    st.divider()
-    st.caption("CCS Terminal  ·  PAGE "+code)
+    st.markdown(f'<div class="ccs-trade-footer"><span>CCS Terminal</span><span>PAGE {escape(code)}</span></div>',unsafe_allow_html=True)
 
 
 def _choose_stock(rows,key):
@@ -420,9 +463,20 @@ def _go(view,symbol=None):
 
 
 def overview(rows):
+    symbols=sorted({r["symbol"] for r in rows})
+    trade_head("Current positions","Confirmed holdings · local ledger")
+    equity_cost=sum(r["qty"]*r["avg"] for r in rows if r["kind"]=="Equity" and r["qty"]>0)
+    ce_credit=sum(-r["qty"]*r["avg"] for r in rows if r["kind"]=="CE" and r["qty"]<0)
+    trade_tiles([("Stocks",len(symbols)),("Open short CE legs",sum(r["kind"]=="CE" and r["qty"]<0 for r in rows)),("Equity cost",f"₹{equity_cost:,.2f}"),("Open CE premium",f"₹{ce_credit:,.2f}")])
+    st.button("＋ Add position / equity batch",key="pos_add_top",on_click=_go,args=("Add / edit",),type="primary",use_container_width=True)
     if not rows:
-        st.caption("No confirmed open positions. Use Add / edit to enter existing holdings.")
-    for symbol in sorted({r["symbol"] for r in rows}):
+        st.caption("No confirmed open positions. Add an existing holding to get started.")
+    query=st.text_input("Find position",placeholder="Search stock symbol",key="ccs_position_search").strip().upper() if len(symbols)>1 else ""
+    plans=ledger.plans()
+    policies=ledger.policies()
+    for symbol in symbols:
+        if query and query not in symbol:
+            continue
         chosen=[r for r in rows if r["symbol"]==symbol]
         eq=next((r for r in chosen if r["kind"]=="Equity"),None)
         calls=[r for r in chosen if r["kind"]=="CE" and r["qty"]<0]
@@ -431,13 +485,9 @@ def overview(rows):
         premium=sum(-r["qty"]*r["avg"] for r in calls)
         with st.container(border=True):
             st.subheader(symbol)
-            a,b=st.columns(2)
-            a.metric("Shares",f"{qty:,}")
-            b.metric("Average",f"₹{eq['avg']:,.2f}" if eq else "—")
-            if eq:
-                st.caption(f"Open equity cost ₹{qty*eq['avg']:,.2f}")
+            trade_tiles([("Shares held",f"{qty:,}"),("Average price",f"₹{eq['avg']:,.2f}" if eq else "—"),("Equity cost",f"₹{qty*eq['avg']:,.2f}" if eq else "—"),("CE premium",f"₹{premium:,.2f}")])
             for r in calls:
-                st.write(f"{r['strike']:,.2f} CE · {r['expiry']} · {-r['qty']:,} units @ ₹{r['avg']:,.2f}")
+                trade_contract(f"{r['strike']:,.2f} CE",f"{r['expiry']} · {-r['qty']:,} units",f"₹{r['avg']:,.2f}")
             if calls:
                 st.caption(f"Open CE entry premium ₹{premium:,.2f} · {min(max(qty,0),short):,} covered / {max(0,short-max(qty,0)):,} uncovered units (all open expiries)")
                 if qty>0 and qty==short and len({r["expiry"] for r in calls})==1:
@@ -446,21 +496,35 @@ def overview(rows):
                     st.warning("Partial or uncovered calls: upside loss may be unlimited.")
             else:
                 st.caption("No open sold CE")
-            p=ledger.plans().get(symbol)
-            policy=ledger.policies().get(symbol)
+            p=plans.get(symbol)
+            policy=policies.get(symbol)
             if p and policy:
                 schedule=ledger.batch_schedule(p,policy,qty)
                 done=policy["opening_done"]+sum(item["remaining"]==0 for item in schedule)
+                percent=min(100,max(0,100*done/p["max_batches"]))
+                st.markdown(f'<div class="ccs-trade-progress"><span style="width:{percent:.2f}%"></span></div>',unsafe_allow_html=True)
                 st.caption(f"Batches {done}/{p['max_batches']} · {p['max_batches']-done} remaining · Alerts {'on' if p['enabled'] else 'off'}")
-            a,b,c=st.columns(3)
-            a.button("Edit",key="pos_edit_"+symbol,on_click=_go,args=("Add / edit",symbol),use_container_width=True)
-            b.button("Sold CE",key="pos_call_"+symbol,on_click=_go,args=("Sold CE",symbol),use_container_width=True)
-            c.button("Payoff",key="pos_payoff_"+symbol,on_click=_go,args=("Payoff",symbol),use_container_width=True)
+            with st.container(key="ccs_trade_actions_"+symbol.replace(".","_").replace("&","_")):
+                a,b,c=st.columns(3)
+                a.button("Edit",key="pos_edit_"+symbol,on_click=_go,args=("Add / edit",symbol),use_container_width=True)
+                b.button("Sold CE",key="pos_call_"+symbol,on_click=_go,args=("Sold CE",symbol),use_container_width=True)
+                c.button("Payoff",key="pos_payoff_"+symbol,on_click=_go,args=("Payoff",symbol),use_container_width=True,type="primary")
 
 
 def edit_entries():
     preferred=st.session_state.get(SELECTED,"")
-    st.subheader("Add a confirmed execution")
+    trade_head("Position editor","Add confirmed trades or correct recorded entries. No broker orders.")
+    history=ledger.fills()
+    modes=["Add trade"]+(["Edit trade","Remove entry"] if history else [])
+    mode=st.radio("Action",modes,horizontal=True,key="ccs_edit_mode",label_visibility="collapsed")
+    if mode=="Add trade":
+        _add_trade(preferred)
+        return
+    st.subheader("Select recorded execution")
+    _edit_trade(history,preferred,mode)
+
+
+def _add_trade(preferred):
     with st.form("ccs_manual_fill",clear_on_submit=True):
         values=inputs("manual",{"symbol":preferred,"price":.01})
         confirmed=st.checkbox("Actual executed trade, not a planned order")
@@ -477,39 +541,42 @@ def edit_entries():
                     st.rerun()
                 except (ValueError,sqlite3.Error,OSError) as exc:
                     st.error(str(exc))
-    history=ledger.fills()
-    if not history:
-        return
-    st.subheader("Edit or remove incorrect entries")
+
+
+def _edit_trade(history,preferred,mode):
+    st.caption("Choose the original entry; changes are applied to the local ledger only.")
     st.caption("Corrections are audited; removal is not a sale. Imported trade IDs stay reserved. Corrections pause affected alerts until reviewed.")
     syms=sorted({r["symbol"] for r in history})
     symbol=st.selectbox("Transaction history stock",syms,index=syms.index(preferred) if preferred in syms else 0,key="ccs_history_symbol")
     entries={r["id"]:r for r in history if r["symbol"]==symbol}
     fill_id=st.selectbox("Execution",list(entries),format_func=lambda i: f"#{i} · {entries[i]['side']} {entries[i]['kind']} · {entries[i]['qty']:,} @ ₹{entries[i]['price']:,.2f} · {entries[i]['expiry']} · {entries[i]['strike']:,.2f}")
     row=entries[fill_id]
-    with st.form("ccs_edit_"+str(fill_id)):
-        values=inputs("edit_"+str(fill_id),row)
-        confirmed=st.checkbox("Confirm this correction to the recorded execution")
-        if st.form_submit_button("Save correction"):
-            if not confirmed:
-                st.warning("Confirm correction first.")
-            else:
-                try:
-                    ledger.correct_fill(fill_id,row,values)
-                    st.rerun()
-                except (ValueError,sqlite3.Error,OSError) as exc:
-                    st.error(str(exc))
-    with st.form("ccs_void_"+str(fill_id)):
-        confirmed=st.checkbox("This entry is incorrect; remove it from the position calculation")
-        if st.form_submit_button("Remove incorrect entry"):
-            if not confirmed:
-                st.warning("Confirm removal first.")
-            else:
-                try:
-                    ledger.correct_fill(fill_id,row)
-                    st.rerun()
-                except (ValueError,sqlite3.Error,OSError) as exc:
-                    st.error(str(exc))
+    trade_contract(f"{row['side']} {row['kind']}",f"Execution #{fill_id} · {row['source']}",f"₹{row['price']:,.2f}")
+    if mode=="Edit trade":
+        with st.form("ccs_edit_"+str(fill_id)):
+            values=inputs("edit_"+str(fill_id),row)
+            confirmed=st.checkbox("Confirm this correction to the recorded execution")
+            if st.form_submit_button("Save correction"):
+                if not confirmed:
+                    st.warning("Confirm correction first.")
+                else:
+                    try:
+                        ledger.correct_fill(fill_id,row,values)
+                        st.rerun()
+                    except (ValueError,sqlite3.Error,OSError) as exc:
+                        st.error(str(exc))
+    else:
+        with st.form("ccs_void_"+str(fill_id)):
+            confirmed=st.checkbox("This entry is incorrect; remove it from the position calculation")
+            if st.form_submit_button("Remove incorrect entry"):
+                if not confirmed:
+                    st.warning("Confirm removal first.")
+                else:
+                    try:
+                        ledger.correct_fill(fill_id,row)
+                        st.rerun()
+                    except (ValueError,sqlite3.Error,OSError) as exc:
+                        st.error(str(exc))
 
 
 def manage_calls(rows):
@@ -520,7 +587,13 @@ def manage_calls(rows):
     chosen=[r for r in rows if r["symbol"]==symbol]
     shares=ledger.equity_qty(rows,symbol)
     calls=[r for r in chosen if r["kind"]=="CE" and r["qty"]<0]
-    st.caption(f"Confirmed equity: {shares:,} shares · Open short calls: {sum(-r['qty'] for r in calls):,} units")
+    trade_head("Sold calls",symbol+" · Confirm actual CE executions")
+    short=sum(-r["qty"] for r in calls)
+    trade_tiles([("Equity shares",f"{shares:,}"),("Short CE units",f"{short:,}"),("Covered units",f"{min(max(shares,0),short):,}"),("Uncovered units",f"{max(0,short-max(shares,0)):,}")])
+    for r in calls:
+        trade_contract(f"{r['strike']:,.2f} CE",f"{r['expiry']} · {-r['qty']:,} units",f"₹{r['avg']:,.2f}")
+    if short>max(shares,0):
+        st.warning("Short call exposure exceeds confirmed shares.")
     if calls:
         with st.expander("Current sold CE quotes"):
             access=connected_fyers()
@@ -615,14 +688,14 @@ def review_batch_plan(rows):
 
 
 def render():
-    st.header("Current positions")
+    trade_style()
     if st.session_state.get(SETUP):
         setup_form(st.session_state[SETUP])
         page_footer("04.2")
         return
     rows=[r for r in ledger.positions() if r["qty"]]
     views=["Overview","Add / edit","Sold CE","Payoff","Alerts","Gmail"]
-    view=st.radio("Positions section",views,horizontal=True,key=VIEW)
+    view=st.radio("Positions section",views,horizontal=True,key=VIEW,label_visibility="collapsed")
     if view=="Overview":
         overview(rows)
     elif view=="Add / edit":

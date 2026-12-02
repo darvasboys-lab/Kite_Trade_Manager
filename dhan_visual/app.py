@@ -169,6 +169,8 @@ else:
 
 if manage is not None:
     with manage:
+        current_positions_ui.trade_style()
+        current_positions_ui.trade_head("Trade workspace","Position management and strategy planning · read-only broker access")
         section = st.radio("Manage Trade", ["Strategy planning", "Current positions"], horizontal=True,
                            key="ccs_positions_section", label_visibility="collapsed")
         if section == "Current positions":
@@ -182,12 +184,8 @@ if manage is not None:
     from dhan_visual.table_layout import dataframe_key
     from dhan_visual.payoff import current_expiry_payoff, expiry_breakevens, theoretical_today_payoff
     with manage:
+        current_positions_ui.trade_head("Strategy planner","Simulation only · example inputs are not actual holdings")
         gmail_trade_ui.render_notifications()
-        st.divider()
-        st.info(
-            "DEMO ONLY: Example positions and prices are simulated. "
-            "Dhan market data, if connected, is read-only; no orders are placed."
-        )
         with st.expander("Edit strategy inputs",expanded=False):
             p1,p2,p3,p4=st.columns(4)
             avg=p1.number_input("First MANUAL batch average (₹)",min_value=0.05,value=1000.0,step=1.0,format="%.2f")
@@ -222,11 +220,8 @@ if manage is not None:
         target=pv.profit_target
         be=expiry_breakevens(position,pv,done,full_costs)
 
-        a,b,c,d=st.columns(4)
-        a.metric("Current closeout P&L · DEMO",f"₹{closeout:,.2f}",help="Simulated stock BID and option buyback ASK after current shares' assumed fills and closeout costs")
-        b.metric("Conditional capped payoff",f"₹{pv.projected_profit_at_strike:,.2f}",help="Only if all remaining shares fill at planned prices and call payoff is assessed at expiry")
-        c.metric("50% booking target",f"₹{target:,.2f}")
-        d.metric("Shares / contract",f"{shares:,} / {contract:,}")
+        current_positions_ui.trade_tiles([("Simulated closeout P&L",f"₹{closeout:,.2f}"),("Conditional capped payoff",f"₹{pv.projected_profit_at_strike:,.2f}"),("50% booking target",f"₹{target:,.2f}"),("Shares / contract",f"{shares:,} / {contract:,}")])
+        st.caption("Capped payoff assumes all planned buys fill. Closeout uses simulated bid and ask.")
 
         payoff_tab, stage_tab, details_tab = st.tabs(["▤ Payoff Graph", "▦ Buy Stages", "☷ Position Details"])
         with payoff_tab:
