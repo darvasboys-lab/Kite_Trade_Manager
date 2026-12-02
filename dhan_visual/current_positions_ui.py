@@ -363,9 +363,11 @@ def payoff_quote(symbol):
 _T0_RATE=.065
 
 def _t0_option(kind,spot,strike,years,vol):
-    if years<=0 or spot<=0:
+    if years<=0:
         return max(spot-strike,0.) if kind=="CE" else max(strike-spot,0.)
     discount=math.exp(-_T0_RATE*years)
+    if spot<=0:
+        return 0. if kind=="CE" else strike*discount
     if vol<=0:
         return max(spot-strike*discount,0.) if kind=="CE" else max(strike*discount-spot,0.)
     width=vol*math.sqrt(years)
@@ -549,7 +551,7 @@ def plot(rows):
             fig.add_vline(x=root,line_dash="dot",line_color=muted,line_width=1)
     if cmp is not None:
         fig.add_vline(x=cmp,line_dash="dash",line_width=1.7,line_color=blue,
-                      annotation_text=f"CMP ₹{cmp:,.2f}",annotation_position="top",
+                      annotation_text=f"{cmp_caption.split(' ₹',1)[0]} ₹{cmp:,.2f}",annotation_position="top",
                       annotation_font_color=blue,annotation_font_size=12)
     fig.update_layout(template="none",height=410,autosize=True,dragmode=False,
                       paper_bgcolor=panel,plot_bgcolor=panel,font=dict(color=ink,size=12),
@@ -706,7 +708,13 @@ def trade_style():
     bg,panel,ink,secondary,border,accent=palette
     st.markdown(f"""<style>.st-key-ccs_positions_workspace{{--pos-bg:{bg};--pos-panel:{panel};--pos-ink:{ink};--pos-secondary:{secondary};--pos-border:{border};--pos-accent:{accent};--text:{ink};--muted:{secondary};--surface:{panel};--surface2:{panel};--border:{border};--accent:{accent};--tint:{bg};color:{ink}!important;}}</style>""",unsafe_allow_html=True)
     st.markdown("""<style>
-.st-key-ccs_positions_workspace :is(p,small,label,span,strong,h1,h2,h3,h4,h5,h6){color:var(--pos-ink);opacity:1!important;text-shadow:none!important}
+.st-key-ccs_positions_workspace :is(p,small,label,strong,h1,h2,h3,h4,h5,h6){color:var(--pos-ink)!important;opacity:1!important;text-shadow:none!important;-webkit-text-fill-color:currentColor!important}
+.st-key-ccs_positions_workspace [data-testid="stBaseButton-primary"]{background:var(--pos-accent)!important;color:var(--pos-bg)!important}
+.st-key-ccs_positions_workspace [data-testid="stBaseButton-primary"] :is(p,span){color:var(--pos-bg)!important;-webkit-text-fill-color:currentColor!important}
+.st-key-ccs_positions_workspace .ccs-pos-legend span{opacity:1!important;-webkit-text-fill-color:currentColor!important}
+.st-key-ccs_positions_workspace [role="radiogroup"] label{background:var(--pos-panel)!important;border-color:var(--pos-border)!important}
+.st-key-ccs_positions_workspace [role="radiogroup"] label:has(input:checked){border-color:var(--pos-accent)!important;box-shadow:inset 0 0 0 1px var(--pos-accent)}
+.st-key-ccs_positions_workspace [data-baseweb="select"] :is(span,div){color:var(--pos-ink)!important}
 .st-key-ccs_positions_workspace :is([data-testid="stCaptionContainer"] p,.ccs-trade-head small,.ccs-trade-tile small,.ccs-trade-contract small,.ccs-trade-footer){color:var(--pos-secondary)!important;opacity:1!important}
 .st-key-ccs_positions_workspace [data-baseweb="select"]{color:var(--pos-ink)!important}
 .st-key-ccs_positions_workspace :is(input,textarea,[data-baseweb="select"]>div){color:var(--pos-ink)!important;background:var(--pos-panel)!important;-webkit-text-fill-color:var(--pos-ink)!important}
