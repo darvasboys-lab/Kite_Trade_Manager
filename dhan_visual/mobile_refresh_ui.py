@@ -116,9 +116,9 @@ def publish_candidate(candidate, universe, *, initial=False):
     return True
 
 
-def begin(access, universe, filters, *, force_full=False, show_all=False):
+def begin(access, universe, filters, *, force_full=False, show_all=False, force=False):
     from .selective_scan import _universe_rows
-    if not market_session.is_refresh_open():
+    if not force and not market_session.is_refresh_open():
         return
     old = st.session_state.get(JOB)
     if old:
@@ -133,7 +133,7 @@ def begin(access, universe, filters, *, force_full=False, show_all=False):
             targets = None
         else:
             available = selected
-    job = start(access, available, filters, _scope(access, [], filters["expiry"]))
+    job = start(access, available, filters, _scope(access, [], filters["expiry"]), **({"force":True} if force else {}))
     if job is None:
         st.session_state[ERROR] = "Another refresh is running. Retry when it finishes."
         return
@@ -146,10 +146,10 @@ def begin(access, universe, filters, *, force_full=False, show_all=False):
 
 
 def refresh_panel(universe, shown, filters):
-    if not market_session.is_refresh_open():
+    job = st.session_state.get(JOB)
+    if not market_session.is_refresh_open() and not (job and job.get("force")):
         st.rerun(scope="app")
         return
-    job = st.session_state.get(JOB)
     if not job:
         render_saved_summary(shown, filters)
         if st.session_state.get(ERROR):
@@ -261,6 +261,10 @@ def render_mobile_refresh(access, universe, filters, apply):
             st.session_state["ccs_show_all_results"] = False
             begin(access,universe,filters)
             st.rerun()
+        if not job and st.button("Force Load", key="ccs_home_force_open", use_container_width=True):
+            st.session_state[AUTO] = token_scope
+            begin(access, universe, filters, force_full=True, show_all=True, force=True)
+            st.rerun()
         context = (({item.entry.symbol:item.entry for item in available},
                     active["expiry"],active["key"],active["scan_day"]) if active else None)
         render_ios_saved_shortlist(shown, strategy_context=context,
@@ -273,10 +277,14 @@ def render_mobile_refresh(access, universe, filters, apply):
 
 def stop_closed_refresh(state):
     """Cancel unaccepted work without modifying the persisted snapshot."""
+    job = state.get(JOB)
+    if job and job.get("force"):
+        return
     job = state.pop(JOB, None)
     if job:
         job["cancel"].set()
-    state.pop(ERROR, None)
+    if job:
+        state.pop(ERROR, None)
 
 
 @st.fragment(run_every="30s")
@@ -294,18 +302,49 @@ def _closed_market_clock():
 
 
 def render_closed_home():
-    from .selective_scan import render_ios_saved_shortlist
+    from .selective_scan import render_ios_saved_shortlist, _auto_universe, render_home_fyers_unlock
+    from .screener import expiry_options
     stop_closed_refresh(st.session_state)
     saved = (load_workspace() or {}).get("snapshot")
     if saved:
         timestamp = datetime.fromisoformat(saved["saved_at"]).astimezone(IST)
         stamp = f"Last saved · {timestamp:%d %b %Y %H:%M IST} · {saved['filters']['expiry']}"
     else:
-        stamp = "No saved scan yet. Refresh will be available during the next market session."
-    render_saved_summary(saved, {}, status=market_session.CLOSED_MESSAGE,
-                         metadata=(stamp, "Refresh paused · Mon–Fri, 09:00–15:30 IST"))
+        stamp = "No saved scan yet. Force Load can request a test scan."
+    access = connected_fyers()
+    job = st.session_state.get(JOB)
+    if job and job.get("force"):
+        universe = st.session_state.get("ccs_force_home_universe") or _auto_universe()
+        filters = job["filters"]
+        if job["future"].done():
+            refresh_panel(universe, saved, filters)
+        else:
+            _poll_refresh_panel(universe, saved, filters)
+    else:
+        render_saved_summary(saved, {}, status=market_session.CLOSED_MESSAGE,
+                             metadata=(stamp, "Automatic refresh paused"))
+        if st.session_state.get(ERROR):
+            st.warning(st.session_state[ERROR])
+        if st.button("Force Load", key="ccs_home_force_closed", disabled=not access, use_container_width=True):
+            universe = _auto_universe()
+            expiries = expiry_options([item.entry for item in universe]) if universe else []
+            if not expiries:
+                st.warning("No verified stock universe or expiry. Last saved data retained.")
+            else:
+                filters = dict((saved or {}).get("filters") or startup_filters(expiries))
+                if filters["expiry"] not in expiries:
+                    filters["expiry"] = expiries[0]
+                st.session_state["ccs_force_home_universe"] = universe
+                begin(access, universe, filters, force_full=True, show_all=True, force=True)
+                st.rerun()
+        if not access:
+            from .broker_control import broker_allowed
+            if broker_allowed("FYERS"):
+                render_home_fyers_unlock()
+            else:
+                st.caption("Select FYERS in Settings to enable Force Load.")
     with st.container(key="ccs_mobile_results"):
-        render_ios_saved_shortlist(saved, show_all=bool(st.session_state.get("ccs_closed_show_all")))
+        render_ios_saved_shortlist(saved, show_all=bool(st.session_state.get("ccs_closed_show_all") or st.session_state.get("ccs_show_all_results")))
         if saved and not st.session_state.get("ccs_closed_show_all") and st.button("Show all saved stocks", key="ccs_closed_all", use_container_width=True):
             st.session_state["ccs_closed_show_all"] = True
             st.rerun()
