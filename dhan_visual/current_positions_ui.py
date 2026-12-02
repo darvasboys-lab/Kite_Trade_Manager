@@ -604,7 +604,7 @@ def plot(rows):
             if day:
                 fig.add_scatter(x=points,y=[_t0_value(legs,x,snapshot,target) for x in points],mode="lines",name=target.strftime("%d %b"),line=dict(color=blue,width=2,dash="dot"))
             st.caption("Target date: "+target.strftime("%d %b %Y")+( " · Today" if not day else ""))
-    fig.add_hline(y=0,line_dash="dot",line_color=muted,line_width=1)
+    fig.add_hline(y=0,line_dash="dot",line_color=ink,line_width=1.8)
     for root in roots:
         if lo<=root<=hi:
             fig.add_vline(x=root,line_dash="dot",line_color=muted,line_width=1)
@@ -615,17 +615,18 @@ def plot(rows):
     fig.update_layout(template="none",height=410,autosize=True,dragmode=False,
                       paper_bgcolor=panel,plot_bgcolor=panel,font=dict(color=ink,size=12),
                       margin=dict(l=14,r=14,t=32,b=62,autoexpand=False),
-                      xaxis_title="Stock price (₹)",showlegend=False,
+                      xaxis_title="<b>Stock price (₹)</b>",showlegend=False,
                       hovermode="closest",hoverdistance=12,
                       hoverlabel=dict(bgcolor=panel,bordercolor=muted,font=dict(color=ink,size=11)))
     fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,range=[lo,hi],
-                     nticks=4,automargin=False,tickfont=dict(color=ink,size=10),
-                     title_font=dict(color=ink,size=11),showgrid=False,zeroline=False,
-                     showline=True,linecolor=grid,ticks="outside",tickcolor=grid,
+                     nticks=4,automargin=False,tickfont=dict(color=ink,size=12),
+                     title_font=dict(color=ink,size=13),showgrid=False,zeroline=False,
+                     showline=True,linecolor=ink,linewidth=2,ticks="outside",tickcolor=ink,tickwidth=2,
                      ticklabeloverflow="hide past div")
     fig.update_yaxes(tickformat=".3s",hoverformat=",.2f",fixedrange=True,
                      ticklabelposition="inside",ticklabeloverflow="hide past domain",
-                     nticks=6,automargin=False,tickfont=dict(color=ink,size=11),
+                     nticks=6,automargin=False,tickfont=dict(color=ink,size=12),
+                     showline=True,linecolor=ink,linewidth=2,tickcolor=ink,tickwidth=2,
                      showgrid=True,gridcolor=grid,gridwidth=1,zeroline=False)
     fig.update_traces(hovertemplate="₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra>%{fullData.name}</extra>")
     with st.container(key="ccs_position_payoff_chart"):
