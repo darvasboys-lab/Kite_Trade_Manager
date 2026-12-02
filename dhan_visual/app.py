@@ -117,7 +117,8 @@ else:
                   on_click=lambda: st.session_state.update(ccs_selective_page="⚙ Settings"))
     primary_pages = ["◎ OTM CE Home", "⌕ Market Screener", "◇ Strategy Builder", "▥ Manage Trade", "⚙ Settings"]
     from dhan_visual.opportunity_tabs import INSURANCE_PAGE,FUTURES_PAGE,render_insurance,render_discounted_futures
-    pages = primary_pages+[INSURANCE_PAGE,FUTURES_PAGE]
+    TERMINAL_PAGE = "Terminal"
+    pages = primary_pages+[INSURANCE_PAGE,FUTURES_PAGE,TERMINAL_PAGE]
     def navigate(target):
         if target == current_positions_ui.PAGE and st.session_state.get("ccs_selective_page") != target:
             st.session_state[current_positions_ui.VIEW] = "Payoff"
@@ -136,7 +137,7 @@ else:
         page = st.radio("Workspace", pages, horizontal=True,
                         key="ccs_selective_page", label_visibility="collapsed",
                         on_change=desktop_page_changed)
-    if phone:
+    if phone and page != TERMINAL_PAGE:
         broker = active_broker()
         if st.session_state.get(PENDING_KEY):
             status = "Switching connection"
@@ -156,7 +157,24 @@ else:
             state = "pending"
         st.markdown(f'<div class="ccs-ios-status"><span class="ccs-ios-dot {state}"></span>'
                     f'{broker} · {status}</div>', unsafe_allow_html=True)
-    if page == INSURANCE_PAGE:
+    if page == TERMINAL_PAGE:
+        from streamlit.components.v1 import iframe
+        with st.container(key="ccs_embedded_terminal"):
+            st.subheader("Local Terminal")
+            st.caption("Paste commands in the console below. Your shell stays on this phone.")
+            st.markdown("""<style>
+.stApp .st-key-ccs_embedded_terminal { width:100%; min-width:0; }
+.stApp .st-key-ccs_embedded_terminal iframe {
+    display:block; width:100% !important; max-width:100% !important;
+    height:clamp(260px,calc(100dvh - 235px),800px) !important;
+    border:0; border-radius:10px; background:#101214;
+}
+</style>""", unsafe_allow_html=True)
+            # Keep ttyd's existing authentication and same-origin websocket check.
+            # Only a fixed loopback URL is embedded; no new shell execution endpoint.
+            iframe("http://127.0.0.1:7681", height=540, scrolling=False)
+            st.caption("Keep Termux/ttyd running. If Chrome blocks the embedded login, authenticate once with your existing local terminal and return here. Restarting CCS briefly disconnects this frame.")
+    elif page == INSURANCE_PAGE:
         render_insurance()
         current_positions_ui.page_footer("06")
     elif page == FUTURES_PAGE:
@@ -399,14 +417,11 @@ if phone and not legacy:
             (primary_pages[2], "Strategy", ":material/show_chart:", "Strategy Builder"),
             (primary_pages[3], "Trades", ":material/work_outline:", "Manage Trade"),
             (primary_pages[4], "Settings", ":material/settings:", "Settings"),
+            (TERMINAL_PAGE, "Terminal", ":material/terminal:", "Local Termux console"),
         ]
-        dock = st.columns(len(dock_pages)+1, gap="small")
+        dock = st.columns(len(dock_pages), gap="small")
         for i, (target, label, icon, full_label) in enumerate(dock_pages):
             dock[i].button(label, icon=icon, key=f"ccs_ios_nav_{i}",
                            type="primary" if page == target else "secondary",
                            use_container_width=True, help=full_label,
                            on_click=navigate, args=(target,))
-        # Separate browser tab survives Streamlit restarts; never proxy shell traffic.
-        dock[-1].link_button("Terminal", "http://127.0.0.1:7681",
-                             icon=":material/terminal:", use_container_width=True,
-                             help="Open password-protected local Termux terminal in a new tab")
