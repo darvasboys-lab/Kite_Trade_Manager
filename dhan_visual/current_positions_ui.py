@@ -278,7 +278,7 @@ def review_gmail():
         st.rerun()
 
 
-def payoff_quote(symbol):
+def payoff_quote(symbol, *, force=False):
     """FYERS first; indicative Yahoo fallback for the selected stock only."""
     from .screener import fetch_yahoo_quotes
 
@@ -312,10 +312,27 @@ def payoff_quote(symbol):
         stamp=quote_time(item[1]) if item else None
         return (datetime.now(IST)-stamp).total_seconds() if stamp else float("inf")
 
+    if not record:
+        from .workspace_ui import load_workspace
+        saved=(load_workspace() or {}).get("snapshot") or {}
+        for row in saved.get("rows",[]):
+            if row.get("Stock")!=symbol:
+                continue
+            try:
+                price=float(row.get("CMP (₹)"))
+                stamp=row.get("quote_at") or saved.get("saved_at")
+                if math.isfinite(price) and price>0 and quote_time(stamp) and quote_time(stamp)<=now:
+                    record=(price,stamp,"Saved screener")
+                    cached[symbol]=record
+                    st.session_state[PAYOFF_QUOTES]=cached
+                    break
+            except (ValueError,TypeError,OverflowError):
+                pass
     age=age_of(record)
     source=record[2] if record and len(record)>2 else "FYERS"
-    if (open_now and not busy and (age>=60 or source!="FYERS")
-            and time.monotonic()-attempts.get(symbol,-1e9)>=60):
+    first_missing=not record and symbol not in attempts
+    if (not busy and (force or first_missing or (open_now and (age>=60 or source!="FYERS")))
+            and (force or time.monotonic()-attempts.get(symbol,-1e9)>=60)):
         attempts[symbol]=time.monotonic()
         st.session_state[PAYOFF_ATTEMPTS]=attempts
         fresh=None
@@ -447,6 +464,26 @@ def _t0_snapshot(symbol,expiry,legs):
     return saved
 
 
+def _t0_assumed_snapshot(expiry,legs,spot,now,vol=.30):
+    """Scenario-only fallback, not a quote or mark-to-market observation."""
+    try:
+        month=datetime.strptime(expiry,"%b-%y").date().replace(day=1)
+        next_month=(month.replace(day=28)+timedelta(days=4)).replace(day=1)
+        last=next_month-timedelta(days=1)
+        # Approximate monthly expiry; exchange holidays can move it.
+        day=last-timedelta(days=(last.weekday()-1)%7)
+        expiry_at=datetime.combine(day,clock_time(15,30),tzinfo=IST)
+        if expiry_at<=now:
+            return None
+        years=_t0_years(expiry_at,now)
+        return dict(spot=spot,stamp=now,expiry_at=expiry_at,
+                    vols={(l.strike,l.kind):vol for l in legs if l.kind in ("CE","PE")},
+                    future_mark=spot*math.exp(_T0_RATE*years),
+                    assumed=True)
+    except (ValueError,TypeError,OverflowError):
+        return None
+
+
 def _t0_value(legs,spot,snapshot,when):
     years=_t0_years(snapshot["expiry_at"],when)
     initial=_t0_years(snapshot["expiry_at"],snapshot["stamp"])
@@ -486,13 +523,31 @@ def plot(rows):
     if not legs:
         return
     references=[l.strike for l in legs if l.strike>0]+[l.price for l in legs if l.kind in ("Equity","Futures")]
-    cmp,cmp_caption=payoff_quote(symbol)
+    retry=st.button("Refresh selected stock price",key="ccs_payoff_refresh_price",use_container_width=True)
+    cmp,cmp_caption=payoff_quote(symbol,force=retry)
     snapshot=_t0_snapshot(symbol,expiry,legs) if expiry else None
     now=datetime.now(IST)
     if snapshot and snapshot["expiry_at"]<=now:
         snapshot=None
-    anchor=cmp if cmp is not None else (snapshot["spot"] if snapshot else (max(references) if references else 100.))
+    if cmp is None and snapshot:
+        cmp=snapshot["spot"]
+        cmp_caption="Last CMP · FYERS snapshot · "+snapshot["stamp"].strftime("%d %b %H:%M IST")
+    with st.expander("Manual price / estimate settings",expanded=cmp is None):
+        manual=st.number_input("Manual CMP (₹) · 0 = automatic",min_value=0.,value=0.,step=.01,format="%.2f",key=f"ccs_manual_cmp_{symbol}")
+        assumed_iv=st.number_input("Fallback annual volatility (%)",min_value=5.,max_value=150.,value=30.,step=5.,format="%.2f",key="ccs_t0_assumed_iv")
+    if manual>0:
+        cmp=float(manual)
+        cmp_caption="Manual CMP · user entered, not a live quote"
+    anchor=cmp if cmp is not None else (max(references) if references else 100.)
     anchor=max(.01,anchor)
+    market_snapshot=snapshot
+    if not snapshot and expiry:
+        snapshot=_t0_assumed_snapshot(expiry,legs,anchor,now,float(assumed_iv)/100.)
+    assumed=bool(snapshot and snapshot.get("assumed"))
+    if assumed:
+        st.caption(f"T+0 approximate · assumed IV {assumed_iv:.2f}% · estimated expiry {snapshot['expiry_at']:%d %b %Y}")
+    if cmp is None:
+        st.caption("No stock quote yet. Chart uses a reference price; enter CMP above to locate your position.")
     summary=payoff_summary(legs)
     roots=summary["breakevens"]
     dark=bool(st.session_state.get("ccs_dark_mode"))
@@ -532,7 +587,11 @@ def plot(rows):
     elif not expiry:
         today_values=expiry_values
     if today_values is not None:
-        fig.add_scatter(x=points,y=today_values,mode="lines",name="T+0 estimate",line=dict(color=purple,width=3.5,dash="solid"))
+        fig.add_scatter(x=points,y=today_values,mode="lines",name="T+0 approx" if assumed else "T+0 estimate",line=dict(color=purple,width=3.5,dash="dash" if assumed else "solid"))
+        if cmp is not None:
+            current_est=_t0_value(legs,cmp,snapshot,now) if snapshot else payoff(legs,cmp)
+            fig.add_scatter(x=[cmp],y=[current_est],mode="markers",name="At selected CMP",
+                            marker=dict(color=purple,size=10,line=dict(color=panel,width=2)))
     if show_eq:
         fig.add_scatter(x=points,y=[payoff(equity,x) for x in points],mode="lines",name="Equity only",line=dict(dash="dash",color=muted,width=1.5))
     if snapshot:
@@ -572,7 +631,7 @@ def plot(rows):
     with st.container(key="ccs_position_payoff_chart"):
         legend=f'<span style="color:{green};font-weight:700">━ Expiry</span>'
         if has_model:
-            legend+=f' <span style="color:{purple};font-weight:700">━ T+0 today</span>'
+            legend+=f' <span style="color:{purple};font-weight:700">{"┄ T+0 approx" if assumed else "━ T+0 today"}</span>'
         if show_eq:
             legend+=f' <span style="color:{muted};font-weight:700">┄ Equity</span>'
         if snapshot and target>now:
@@ -583,18 +642,23 @@ def plot(rows):
                                 "doubleClick":False,"showTips":False,"editable":False})
         st.caption("P&L (₹) · scenario values before costs")
         # Fixed readout avoids a large hover popup obscuring the chart.
+        if cmp is not None and today_values is not None:
+            current_est=_t0_value(legs,cmp,snapshot,now) if snapshot else payoff(legs,cmp)
+            trade_tiles([("At selected CMP",money(cmp)),("Approx. T+0 at CMP" if assumed else "Est. T+0 at CMP",money(current_est))])
         scenario=st.number_input("Scenario stock price (₹)",min_value=0.,value=float(anchor),step=.01,format="%.2f",key=f"ccs_scenario_{symbol}_{expiry}")
         t0=(_t0_value(legs,scenario,snapshot,now) if snapshot else payoff(legs,scenario) if not expiry else None)
         trade_tiles([("Estimated T+0 P&L",money(t0) if t0 is not None else "Unavailable"),("Expiry P&L",money(payoff(legs,scenario)))])
         if snapshot and target>now:
             st.caption("Target-date estimate: "+money(_t0_value(legs,scenario,snapshot,target)))
-    if snapshot:
-        stale=(now-snapshot["stamp"]).total_seconds()>180 or not market_session.is_refresh_open()
+    if market_snapshot:
+        stale=(now-market_snapshot["stamp"]).total_seconds()>180 or not market_session.is_refresh_open()
         trade_tiles([("Snapshot mark-to-market",money(_t0_mark(legs,snapshot))),("FYERS snapshot spot",money(snapshot["spot"]))])
         st.caption(("Cached" if stale else "Retrieved")+" FYERS quotes · "+snapshot["stamp"].strftime("%d %b %H:%M IST")+" · LTPs, not guaranteed executable prices.")
         st.caption("T+0 uses per-strike implied volatility from FYERS LTPs; assumes fixed IV, 6.50% annual rate, zero dividends and observed futures basis decay. Estimates exclude costs.")
+    elif assumed:
+        st.caption("Approximation only: assumed IV and expiry, 6.50% rate, zero dividends. Actual option quotes unavailable; this is not observed current profit.")
     elif expiry:
-        st.info("T+0 unavailable: valid FYERS option/futures marks and verified expiry are required. Expiry payoff and Yahoo CMP fallback remain available.")
+        st.info("T+0 cannot be estimated for an expired or unrecognised expiry month. Check the recorded contract.")
     elif cmp is not None:
         st.caption("Equity-only T+0 equals expiry P&L at each scenario price.")
     trade_tiles([("Maximum expiry profit",money(summary["max_profit"])),("Maximum expiry loss",money(summary["max_loss"])),("Expiry breakeven",", ".join(f"₹{x:,.2f}" for x in roots) or "None"),("Expiry",expiry or "Equity only")])
