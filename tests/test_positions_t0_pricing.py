@@ -8,11 +8,11 @@ from types import SimpleNamespace
 
 SOURCE=Path(__file__).resolve().parents[1]/"dhan_visual"/"current_positions_ui.py"
 tree=ast.parse(SOURCE.read_text(encoding="utf-8"))
-names={"_t0_option","_t0_iv","_t0_years","_t0_value","_t0_mark"}
+names={"_t0_option","_t0_iv","_t0_years","_t0_value","_t0_mark","_t0_assumed_snapshot"}
 nodes=[node for node in tree.body if
        (isinstance(node,ast.FunctionDef) and node.name in names) or
        (isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="_T0_RATE" for t in node.targets))]
-ns={"math":math}
+ns={"math":math,"datetime":datetime,"timedelta":timedelta,"IST":timezone.utc,"clock_time":__import__("datetime").time}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(SOURCE),"exec"),ns)
 
 class PositionsT0Tests(unittest.TestCase):
@@ -40,6 +40,15 @@ class PositionsT0Tests(unittest.TestCase):
         for spot in (0.,90.,105.,120.):
             expected=100*(spot-95.)-100*(max(spot-105.,0.)-3.)
             self.assertAlmostEqual(ns["_t0_value"](legs,spot,snapshot,expiry),expected)
+
+    def test_missing_quotes_still_produce_curve(self):
+        now=datetime(2026,12,2,tzinfo=timezone.utc)
+        legs=[SimpleNamespace(kind="CE",side="Sell",units=150,price=100.,strike=4300.)]
+        snap=ns["_t0_assumed_snapshot"]("DEC-26",legs,4107.30,now,.30)
+        self.assertTrue(snap["assumed"])
+        self.assertTrue(math.isfinite(ns["_t0_value"](legs,4107.30,snap,now)))
+        self.assertAlmostEqual(ns["_t0_value"](legs,4400.,snap,snap["expiry_at"]),0.)
+        self.assertIsNone(ns["_t0_assumed_snapshot"]("NOV-26",legs,4107.30,now,.30))
 
     def test_zero_spot_put(self):
         self.assertAlmostEqual(ns["_t0_option"]("PE",0.,100.,.1,.2),100*math.exp(-.065*.1))
