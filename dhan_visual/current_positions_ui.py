@@ -3,7 +3,7 @@ import time
 import math
 from html import escape
 import sqlite3
-from datetime import datetime, time as clock_time
+from datetime import datetime, time as clock_time, timedelta, date
 import streamlit as st
 from . import current_positions as ledger, gmail_trade_ui as gmail, market_session, position_alert_service as service
 from .fyers_ui import connected_fyers
@@ -358,72 +358,205 @@ def payoff_quote(symbol):
     return record[0],f"{label} ₹{record[0]:,.2f} · {source} · {shown}"
 
 
+# Zero net dividend yield and fixed illustrative annual risk-free rate.
+# IV is calibrated to each verified option LTP, not an invented default.
+_T0_RATE=.065
+
+def _t0_option(kind,spot,strike,years,vol):
+    if years<=0 or spot<=0:
+        return max(spot-strike,0.) if kind=="CE" else max(strike-spot,0.)
+    discount=math.exp(-_T0_RATE*years)
+    if vol<=0:
+        return max(spot-strike*discount,0.) if kind=="CE" else max(strike*discount-spot,0.)
+    width=vol*math.sqrt(years)
+    d1=(math.log(spot/strike)+(_T0_RATE+.5*vol*vol)*years)/width
+    d2=d1-width
+    cdf=lambda x: .5*math.erfc(-x/math.sqrt(2.))
+    if kind=="CE":
+        return max(0.,spot*cdf(d1)-strike*discount*cdf(d2))
+    return max(0.,strike*discount*cdf(-d2)-spot*cdf(-d1))
+
+
+def _t0_iv(kind,spot,strike,years,mark):
+    if not all(math.isfinite(v) and v>0 for v in (spot,strike,years,mark)):
+        raise ValueError("Invalid option quote")
+    low,high=0.,5.
+    floor=_t0_option(kind,spot,strike,years,low)
+    ceiling=_t0_option(kind,spot,strike,years,high)
+    if mark<floor-1e-7 or mark>ceiling+1e-7:
+        raise ValueError("Option mark outside model bounds")
+    for _ in range(64):
+        mid=(low+high)/2
+        if _t0_option(kind,spot,strike,years,mid)<mark:
+            low=mid
+        else:
+            high=mid
+    return (low+high)/2
+
+
+def _t0_years(expiry_at,when):
+    return max(0.,(expiry_at-when).total_seconds()/(365.25*86400.))
+
+
+def _t0_snapshot(symbol,expiry,legs):
+    from .fyers_readonly import fetch_strategy_expiries,fetch_strategy_chain,fetch_strategy_quotes
+    need=tuple(sorted({(l.strike,l.kind) for l in legs if l.kind in ("CE","PE")}))
+    futures=any(l.kind=="Futures" for l in legs)
+    key=(symbol,expiry,need,futures)
+    cache=dict(st.session_state.get("ccs_t0_snapshots",{}))
+    attempts=dict(st.session_state.get("ccs_t0_attempts",{}))
+    saved=cache.get(key)
+    now=datetime.now(IST)
+    if not market_session.is_refresh_open() or not service.open_for_alerts(now):
+        return saved
+    access=connected_fyers()
+    job=st.session_state.get("ccs_mobile_refresh_job")
+    if not access or not access.valid() or (job and job.get("future") and not job["future"].done()):
+        return saved
+    if time.monotonic()-attempts.get(key,-1e9)<120:
+        return saved
+    attempts[key]=time.monotonic()
+    st.session_state["ccs_t0_attempts"]=attempts
+    try:
+        epoch,day=fetch_strategy_expiries(access,symbol,[expiry])[expiry]
+        expiry_at=datetime.combine(date.fromisoformat(day),clock_time(15,30),tzinfo=IST)
+        chain=fetch_strategy_chain(access,symbol,expiry,epoch) if need else {}
+        quotes=fetch_strategy_quotes(access,symbol,[expiry] if futures else [])
+        spot=float(quotes["SPOT"].price)
+        stamp=datetime.now(IST)
+        years=_t0_years(expiry_at,stamp)
+        if not math.isfinite(spot) or spot<=0 or years<=0:
+            raise ValueError("No valid unexpired pricing snapshot")
+        marks={}
+        vols={}
+        for strike,kind in need:
+            mark=float(chain[(strike,kind)]["ltp"])
+            vols[(strike,kind)]=_t0_iv(kind,spot,strike,years,mark)
+            marks[(strike,kind)]=mark
+        future_mark=float(quotes[expiry].price) if futures else None
+        if futures and (not math.isfinite(future_mark) or future_mark<=0):
+            raise ValueError("Missing futures quote")
+        saved=dict(spot=spot,stamp=stamp,expiry_at=expiry_at,marks=marks,vols=vols,
+                   future_mark=future_mark)
+        cache[key]=saved
+        st.session_state["ccs_t0_snapshots"]=cache
+    except (FyersDataError,OSError,ValueError,TypeError,KeyError,OverflowError):
+        pass
+    return saved
+
+
+def _t0_value(legs,spot,snapshot,when):
+    years=_t0_years(snapshot["expiry_at"],when)
+    initial=_t0_years(snapshot["expiry_at"],snapshot["stamp"])
+    result=0.
+    for leg in legs:
+        if leg.kind in ("CE","PE"):
+            value=_t0_option(leg.kind,spot,leg.strike,years,snapshot["vols"][(leg.strike,leg.kind)])
+        elif leg.kind=="Futures":
+            # Observed futures basis decays to zero at expiry.
+            value=spot*math.exp(math.log(snapshot["future_mark"]/snapshot["spot"])*years/initial)
+        else:
+            value=spot
+        result+=(1 if leg.side=="Buy" else -1)*leg.units*(value-leg.price)
+    return result
+
+
+def _t0_mark(legs,snapshot):
+    result=0.
+    for leg in legs:
+        value=(snapshot["marks"][(leg.strike,leg.kind)] if leg.kind in ("CE","PE")
+               else snapshot["future_mark"] if leg.kind=="Futures" else snapshot["spot"])
+        result+=(1 if leg.side=="Buy" else -1)*leg.units*(value-leg.price)
+    return result
+
+
 @st.fragment(run_every="60s")
 def plot(rows):
     import plotly.graph_objects as go
-    trade_head("Combined payoff","Open equity + selected expiry · before costs")
     symbols=sorted({r["symbol"] for r in rows})
     preferred=st.session_state.get(SELECTED)
-    symbol=st.selectbox("Stock payoff",symbols,index=symbols.index(preferred) if preferred in symbols else 0,key="ccs_position_plot_symbol")
+    symbol=st.selectbox("Stock position",symbols,index=symbols.index(preferred) if preferred in symbols else 0,key="ccs_position_plot_symbol")
     chosen=[r for r in rows if r["symbol"]==symbol]
     expiries=sorted({r["expiry"] for r in chosen if r["kind"]!="Equity"})
-    expiry=st.selectbox("Expiry scenario",expiries,key="ccs_position_plot_expiry") if expiries else ""
+    expiry=st.selectbox("Expiry",expiries,key="ccs_position_plot_expiry") if expiries else ""
     legs=[Leg(r["kind"],"Buy" if r["qty"]>0 else "Sell",r["expiry"],r["strike"],abs(r["qty"]),r["avg"])
           for r in chosen if r["kind"]=="Equity" or r["expiry"]==expiry]
     if not legs:
         return
     references=[l.strike for l in legs if l.strike>0]+[l.price for l in legs if l.kind in ("Equity","Futures")]
     cmp,cmp_caption=payoff_quote(symbol)
-    anchor=cmp if cmp is not None else (max(references) if references else 100.)
+    snapshot=_t0_snapshot(symbol,expiry,legs) if expiry else None
+    now=datetime.now(IST)
+    if snapshot and snapshot["expiry_at"]<=now:
+        snapshot=None
+    anchor=cmp if cmp is not None else (snapshot["spot"] if snapshot else (max(references) if references else 100.))
+    anchor=max(.01,anchor)
     summary=payoff_summary(legs)
     roots=summary["breakevens"]
-    chart_view=st.selectbox("Chart zoom",["Focused (±10%)","Wide (±20%)","Full range"],
-                            key="ccs_position_payoff_zoom")
-    if chart_view=="Full range":
+    dark=bool(st.session_state.get("ccs_dark_mode"))
+    ink="#ffffff" if dark else "#111827"
+    muted="#e2e8f0" if dark else "#374151"
+    panel="#1e293b" if dark else "#ffffff"
+    grid="#435167" if dark else "#d2d8e0"
+    green="#55e6ab" if dark else "#006b40"
+    purple="#d2b8ff" if dark else "#5926b8"
+    blue="#9ac5ff" if dark else "#174da8"
+    red="#ff9ba7" if dark else "#a51d2d"
+    money=lambda v: "Unlimited" if math.isinf(v) else f"₹{v:,.2f}"
+    cmp_text=money(cmp) if cmp is not None else "Unavailable"
+    st.markdown(f'<div class="ccs-pos-hero"><div class="ccs-pos-kicker">{escape(symbol)} · {escape(expiry or "Equity only")}</div><div class="ccs-pos-price">{escape(cmp_text)}</div><div class="ccs-pos-kicker">{escape(cmp_caption)}</div></div>',unsafe_allow_html=True)
+    chart_view=st.radio("Chart zoom",["10%","20%","Fit"],horizontal=True,key="ccs_position_payoff_zoom_v4")
+    if chart_view=="Fit":
         bounds=[anchor]+references+[r for r in roots if math.isfinite(r) and r>0]
         lo=max(0.,min(bounds)*.7)
         hi=max(bounds)*1.3
     else:
-        fraction=.10 if chart_view=="Focused (±10%)" else .20
+        fraction=.10 if chart_view=="10%" else .20
         lo=anchor*(1-fraction)
         hi=anchor*(1+fraction)
-    # Only visible points contribute to y-axis autorange in magnified views.
     points=sorted({lo,hi,anchor,*[r for r in roots if lo<=r<=hi],
                    *[l.strike for l in legs if lo<=l.strike<=hi and l.strike>0],
-                   *[lo+(hi-lo)*i/100 for i in range(101)]})
-    fig=go.Figure(go.Scatter(x=points,y=[payoff(legs,x) for x in points],mode="lines",line=dict(color="#268463",width=3)))
-    fig.data[0].name="Combined payoff"
-    fig.data[0].showlegend=True
+                   *[lo+(hi-lo)*i/160 for i in range(161)]})
     equity=[l for l in legs if l.kind=="Equity"]
-    if equity and len(equity)<len(legs):
-        fig.add_scatter(x=points,y=[payoff(equity,x) for x in points],mode="lines",name="Equity only",line=dict(dash="dash",color="#8793a5"))
-    dark=bool(st.session_state.get("ccs_dark_mode"))
-    ink="#dce5f2" if dark else "#344054"
-    grid="#34404e" if dark else "#dce1e8"
-    muted="#9caac0" if dark else "#667085"
+    show_eq=st.checkbox("Equity-only line",value=False,key="ccs_payoff_equity_line") if equity and len(equity)<len(legs) else False
+    expiry_values=[payoff(legs,x) for x in points]
+    fig=go.Figure(go.Scatter(x=points,y=expiry_values,mode="lines",name="Expiry",
+                             line=dict(color=green,width=3.5)))
+    has_model=bool(snapshot) or not expiry
+    target=now
+    today_values=None
+    if snapshot:
+        today_values=[_t0_value(legs,x,snapshot,now) for x in points]
+    elif not expiry:
+        today_values=expiry_values
+    if today_values is not None:
+        fig.add_scatter(x=points,y=today_values,mode="lines",name="T+0 estimate",line=dict(color=purple,width=3.5,dash="solid"))
+    if show_eq:
+        fig.add_scatter(x=points,y=[payoff(equity,x) for x in points],mode="lines",name="Equity only",line=dict(dash="dash",color=muted,width=1.5))
+    if snapshot:
+        max_days=max(0,(snapshot["expiry_at"].date()-now.date()).days)
+        if max_days:
+            day=st.slider("Target date · days from today",0,max_days,0,key=f"ccs_t0_target_{symbol}_{expiry}_{now.date()}")
+            target=min(snapshot["expiry_at"],now+timedelta(days=day))
+            if day==max_days:
+                target=snapshot["expiry_at"]
+            if day:
+                fig.add_scatter(x=points,y=[_t0_value(legs,x,snapshot,target) for x in points],mode="lines",name=target.strftime("%d %b"),line=dict(color=blue,width=2,dash="dot"))
+            st.caption("Target date: "+target.strftime("%d %b %Y")+( " · Today" if not day else ""))
     fig.add_hline(y=0,line_dash="dot",line_color=muted,line_width=1)
     for root in roots:
         if lo<=root<=hi:
-            fig.add_vline(x=root,line_dash="dot",line_color="#8793a5")
+            fig.add_vline(x=root,line_dash="dot",line_color=muted,line_width=1)
     if cmp is not None:
-        cmp_label=cmp_caption.split(" ₹",1)[0]
-        cmp_color="#79b9ff" if st.session_state.get("ccs_dark_mode") else "#2563eb"
-        fig.add_vline(x=cmp,line_dash="dash",line_width=2,line_color=cmp_color,
-                      annotation_text=f"{cmp_label} ₹{cmp:,.2f}",annotation_position="top",
-                      annotation_font_color=cmp_color,annotation_font_size=11)
-    # The phone plot must occupy the viewport, not surrender a wide left
-    # gutter to currency labels. Inside ticks and equal fixed margins keep
-    # CMP centred on the physical screen in the focused and wide views.
-    fig.update_layout(template="none",height=430,autosize=True,dragmode=False,
-                      paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",
-                      font=dict(color=ink,size=11),
-                      margin=dict(l=14,r=14,t=38,b=86,autoexpand=False),
-                      xaxis_title="Stock price at expiry (₹)",
-                      legend=dict(orientation="h",x=.5,xanchor="center",y=-.20,
-                                  font=dict(color=ink,size=10)),
-                      hovermode="closest",hoverdistance=16,
-                      hoverlabel=dict(bgcolor="#202938" if dark else "#ffffff",
-                                      bordercolor=muted,font=dict(color=ink,size=11)))
+        fig.add_vline(x=cmp,line_dash="dash",line_width=1.7,line_color=blue,
+                      annotation_text=f"CMP ₹{cmp:,.2f}",annotation_position="top",
+                      annotation_font_color=blue,annotation_font_size=12)
+    fig.update_layout(template="none",height=410,autosize=True,dragmode=False,
+                      paper_bgcolor=panel,plot_bgcolor=panel,font=dict(color=ink,size=12),
+                      margin=dict(l=14,r=14,t=32,b=62,autoexpand=False),
+                      xaxis_title="Stock price (₹)",showlegend=False,
+                      hovermode="closest",hoverdistance=12,
+                      hoverlabel=dict(bgcolor=panel,bordercolor=muted,font=dict(color=ink,size=11)))
     fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,range=[lo,hi],
                      nticks=4,automargin=False,tickfont=dict(color=ink,size=10),
                      title_font=dict(color=ink,size=11),showgrid=False,zeroline=False,
@@ -431,22 +564,52 @@ def plot(rows):
                      ticklabeloverflow="hide past div")
     fig.update_yaxes(tickformat=".3s",hoverformat=",.2f",fixedrange=True,
                      ticklabelposition="inside",ticklabeloverflow="hide past domain",
-                     nticks=6,automargin=False,tickfont=dict(color=muted,size=10),
+                     nticks=6,automargin=False,tickfont=dict(color=ink,size=11),
                      showgrid=True,gridcolor=grid,gridwidth=1,zeroline=False)
     fig.update_traces(hovertemplate="₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra>%{fullData.name}</extra>")
-    money=lambda v: "Unlimited" if math.isinf(v) else f"₹{v:,.2f}"
-    trade_tiles([("Maximum profit",money(summary["max_profit"])),("Maximum loss",money(summary["max_loss"])),("Breakeven",", ".join(f"₹{x:,.2f}" for x in roots) or "None"),("Expiry",expiry or "Equity only")])
-    st.caption(cmp_caption)
     with st.container(key="ccs_position_payoff_chart"):
-        st.caption("P&L (₹) · tap a line for exact values")
+        legend=f'<span style="color:{green};font-weight:700">━ Expiry</span>'
+        if has_model:
+            legend+=f' <span style="color:{purple};font-weight:700">━ T+0 today</span>'
+        if show_eq:
+            legend+=f' <span style="color:{muted};font-weight:700">┄ Equity</span>'
+        if snapshot and target>now:
+            legend+=f' <span style="color:{blue};font-weight:700">┄ Target date</span>'
+        st.markdown(f'<div class="ccs-pos-legend">{legend}</div>',unsafe_allow_html=True)
         st.plotly_chart(fig,use_container_width=True,theme=None,key="ccs_position_payoff_plot",
                         config={"displayModeBar":False,"responsive":True,"scrollZoom":False,
                                 "doubleClick":False,"showTips":False,"editable":False})
-    st.caption("Expiry scenario for selected month plus equity; excludes other expiries, realised P&L, charges and settlement. Verify expired contracts manually.")
+        st.caption("P&L (₹) · scenario values before costs")
+        # Fixed readout avoids a large hover popup obscuring the chart.
+        scenario=st.number_input("Scenario stock price (₹)",min_value=0.,value=float(anchor),step=.01,format="%.2f",key=f"ccs_scenario_{symbol}_{expiry}")
+        t0=(_t0_value(legs,scenario,snapshot,now) if snapshot else payoff(legs,scenario) if not expiry else None)
+        trade_tiles([("Estimated T+0 P&L",money(t0) if t0 is not None else "Unavailable"),("Expiry P&L",money(payoff(legs,scenario)))])
+        if snapshot and target>now:
+            st.caption("Target-date estimate: "+money(_t0_value(legs,scenario,snapshot,target)))
+    if snapshot:
+        stale=(now-snapshot["stamp"]).total_seconds()>180 or not market_session.is_refresh_open()
+        trade_tiles([("Snapshot mark-to-market",money(_t0_mark(legs,snapshot))),("FYERS snapshot spot",money(snapshot["spot"]))])
+        st.caption(("Cached" if stale else "Retrieved")+" FYERS quotes · "+snapshot["stamp"].strftime("%d %b %H:%M IST")+" · LTPs, not guaranteed executable prices.")
+        st.caption("T+0 uses per-strike implied volatility from FYERS LTPs; assumes fixed IV, 6.50% annual rate, zero dividends and observed futures basis decay. Estimates exclude costs.")
+    elif expiry:
+        st.info("T+0 unavailable: valid FYERS option/futures marks and verified expiry are required. Expiry payoff and Yahoo CMP fallback remain available.")
+    elif cmp is not None:
+        st.caption("Equity-only T+0 equals expiry P&L at each scenario price.")
+    trade_tiles([("Maximum expiry profit",money(summary["max_profit"])),("Maximum expiry loss",money(summary["max_loss"])),("Expiry breakeven",", ".join(f"₹{x:,.2f}" for x in roots) or "None"),("Expiry",expiry or "Equity only")])
+    st.caption("Selected expiry plus equity only; excludes other expiries, realised P&L, charges and settlement.")
     short=sum(l.units for l in legs if l.kind=="CE" and l.side=="Sell")
     shares=sum(l.units if l.side=="Buy" else -l.units for l in equity)
     if short>max(0,shares):
         st.warning(f"{short-max(0,shares):,} short call units are not covered by equity in this expiry scenario.")
+    plans=ledger.plans()
+    policies=ledger.policies()
+    p,policy=plans.get(symbol),policies.get(symbol)
+    if p and policy:
+        total=int(p["max_batches"])
+        schedule=ledger.batch_schedule(p,policy,shares)
+        done=int(policy["opening_done"]+sum(item["remaining"]==0 for item in schedule))
+        bars="".join('<span class="ccs-pos-batch-done"></span>' if i<done else '<span></span>' for i in range(min(total,50)))
+        st.markdown(f'<div class="ccs-pos-hero"><div class="ccs-pos-kicker">Batch progress · {done}/{total}</div><div class="ccs-pos-batches">{bars}</div><div class="ccs-pos-kicker">{max(0,total-done)} remaining · Alerts {"on" if p["enabled"] else "off"}</div></div>',unsafe_allow_html=True)
 
 
 def alert_settings(rows):
@@ -538,7 +701,22 @@ def alert_settings(rows):
 
 
 def trade_style():
+    dark=bool(st.session_state.get("ccs_dark_mode"))
+    palette=("#101722","#1e293b","#ffffff","#e2e8f0","#526176","#55e6ab") if dark else ("#f1f3f5","#ffffff","#111827","#374151","#cbd5e1","#006b40")
+    bg,panel,ink,secondary,border,accent=palette
+    st.markdown(f"""<style>.st-key-ccs_positions_workspace{{--pos-bg:{bg};--pos-panel:{panel};--pos-ink:{ink};--pos-secondary:{secondary};--pos-border:{border};--pos-accent:{accent};--text:{ink};--muted:{secondary};--surface:{panel};--surface2:{panel};--border:{border};--accent:{accent};--tint:{bg};color:{ink}!important;}}</style>""",unsafe_allow_html=True)
     st.markdown("""<style>
+.st-key-ccs_positions_workspace :is(p,small,label,span,strong,h1,h2,h3,h4,h5,h6){color:var(--pos-ink);opacity:1!important;text-shadow:none!important}
+.st-key-ccs_positions_workspace :is([data-testid="stCaptionContainer"] p,.ccs-trade-head small,.ccs-trade-tile small,.ccs-trade-contract small,.ccs-trade-footer){color:var(--pos-secondary)!important;opacity:1!important}
+.st-key-ccs_positions_workspace [data-baseweb="select"]{color:var(--pos-ink)!important}
+.st-key-ccs_positions_workspace :is(input,textarea,[data-baseweb="select"]>div){color:var(--pos-ink)!important;background:var(--pos-panel)!important;-webkit-text-fill-color:var(--pos-ink)!important}
+.st-key-ccs_positions_workspace button:not([data-testid="stBaseButton-primary"]){color:var(--pos-ink)!important}
+.st-key-ccs_positions_workspace button:not([data-testid="stBaseButton-primary"]) p{color:var(--pos-ink)!important}
+.ccs-pos-hero{background:var(--pos-panel);border:1px solid var(--pos-border);border-radius:16px;padding:15px;margin:4px 0;color:var(--pos-ink)!important}
+.ccs-pos-kicker{font-size:12px;font-weight:600;color:var(--pos-secondary)!important;line-height:1.5}
+.ccs-pos-price{font-size:32px;font-weight:750;letter-spacing:-1px;color:var(--pos-ink)!important;margin:5px 0}
+.ccs-pos-legend{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;padding:8px 0}
+.ccs-pos-batches{display:flex;gap:5px;margin:12px 0}.ccs-pos-batches span{flex:1;height:7px;border-radius:6px;background:var(--pos-border)}.ccs-pos-batches .ccs-pos-batch-done{background:var(--pos-accent)}
 .ccs-trade-head{padding:14px 15px;border:1px solid var(--border);border-radius:16px;background:var(--surface);margin:2px 0 8px}
 .ccs-trade-head h3{font-size:21px!important;line-height:1.2;margin:2px 0 5px!important;color:var(--text)!important}
 .ccs-trade-head small,.ccs-trade-sub{font-size:12px;color:var(--muted);line-height:1.4}
@@ -864,15 +1042,21 @@ def review_batch_plan(rows):
 
 
 def render():
+    with st.container(key="ccs_positions_workspace"):
+        _render_workspace()
+
+
+def _render_workspace():
     if st.session_state.get(SETUP):
         setup_form(st.session_state[SETUP])
         page_footer("04.2")
         return
     rows=[r for r in ledger.positions() if r["qty"]]
+    trade_head("Current positions","CCS WORKSPACE · Confirmed positions · Read-only quotes")
     views=["Payoff","Overview","Add / edit","Sold CE","Alerts","Gmail"]
     if st.session_state.get(VIEW) not in views:
         st.session_state[VIEW]="Payoff"
-    view=st.radio("Positions section",views,horizontal=True,key=VIEW,label_visibility="collapsed")
+    view=st.radio("Positions section",views,horizontal=True,key=VIEW,label_visibility="collapsed",format_func=lambda v: {"Alerts":"Batches","Add / edit":"+ Add / edit"}.get(v,v))
     if view=="Overview":
         overview(rows)
     elif view=="Add / edit":
