@@ -80,7 +80,7 @@ if legacy:
         st.info("Finishing mobile refresh cancellation before opening legacy mode.")
         st.stop()
     otm_home, search, manage, settings = st.tabs([
-        "◎ OTM CE Home", "⌕ Market Screener", "▥ Manage Trade", "⚙ Settings",
+        "◎ OTM CE Home", "⌕ Market Screener", "My Trades", "⚙ Settings",
     ])
     
     with otm_home:
@@ -123,12 +123,14 @@ else:
     TERMINAL_PAGE = "Terminal"
     pages = primary_pages+[INSURANCE_PAGE,FUTURES_PAGE,TERMINAL_PAGE]
     def navigate(target):
-        if target == current_positions_ui.PAGE and st.session_state.get("ccs_selective_page") != target:
+        if target == current_positions_ui.PAGE:
+            st.session_state["ccs_positions_section"] = "Current positions"
             st.session_state[current_positions_ui.VIEW] = "Payoff"
         st.session_state["ccs_selective_page"] = target
 
     def desktop_page_changed():
         if st.session_state.get("ccs_selective_page") == current_positions_ui.PAGE:
+            st.session_state["ccs_positions_section"] = "Current positions"
             st.session_state[current_positions_ui.VIEW] = "Payoff"
 
     if phone:
@@ -139,6 +141,7 @@ else:
     else:
         page = st.radio("Workspace", pages, horizontal=True,
                         key="ccs_selective_page", label_visibility="collapsed",
+                        format_func=lambda value: "My Trades" if value == current_positions_ui.PAGE else value,
                         on_change=desktop_page_changed)
     if phone and page != TERMINAL_PAGE:
         broker = active_broker()
@@ -167,15 +170,23 @@ else:
         render_selective_home()
         current_positions_ui.page_footer("03.1" if st.session_state.get("ccs_stock_strategy_active") else "01")
     elif page == "⌕ Market Screener":
+        if phone:
+            st.button("← Settings", key="ccs_scan_back_settings", on_click=navigate, args=(primary_pages[4],))
         render_selective_market()
         current_positions_ui.page_footer("02")
     elif page == "◇ Strategy Builder":
+        if phone:
+            st.button("← Settings", key="ccs_strategy_back_settings", on_click=navigate, args=(primary_pages[4],))
         from dhan_visual.stock_strategy_ui import render_independent_strategy
         render_independent_strategy()
         current_positions_ui.page_footer("03.1" if st.session_state.get("ccs_stock_strategy_active") else "03")
     elif page == "⚙ Settings":
         with st.container(key="ccs_settings_panel"):
             if phone:
+                st.markdown("#### Tools")
+                st.button("Market Screener", icon=":material/search:", key="ccs_settings_scan", use_container_width=True, on_click=navigate, args=(primary_pages[1],))
+                st.button("Strategy Builder", icon=":material/show_chart:", key="ccs_settings_strategy", use_container_width=True, on_click=navigate, args=(primary_pages[2],))
+                st.divider()
                 render_single_broker_selector(show_pending=False)
                 render_theme_control()
             from dhan_visual.screener_ui import render_dhan_settings
@@ -188,12 +199,12 @@ else:
 
 if manage is not None:
     with manage:
-        current_positions_ui.trade_head("Trade workspace","Position management and strategy planning · read-only broker access")
+        current_positions_ui.trade_head("My Trades","Position management and strategy planning · read-only broker access")
         def positions_section_changed():
             if st.session_state.get("ccs_positions_section") == "Current positions":
                 st.session_state[current_positions_ui.VIEW] = "Payoff"
 
-        section = st.radio("Manage Trade", ["Strategy planning", "Current positions"], horizontal=True,
+        section = st.radio("My Trades", ["Current positions", "Strategy planning"], horizontal=True,
                            key="ccs_positions_section", label_visibility="collapsed",
                            on_change=positions_section_changed)
         if section == "Current positions":
@@ -338,8 +349,11 @@ if manage is not None:
                 hovermode="x unified",
             )
             grid = "#34404e" if st.session_state.get("ccs_dark_mode") else "#edf0f5"
-            chart.update_xaxes(gridcolor=grid,zeroline=False,tickformat=",.2f",hoverformat=",.2f")
-            chart.update_yaxes(gridcolor=grid,zeroline=False,tickformat=",.2f",hoverformat=",.2f")
+            axis_ink = "#f8fafc" if st.session_state.get("ccs_dark_mode") else "#111827"
+            axis_style = dict(showline=True,linecolor=axis_ink,linewidth=2,tickcolor=axis_ink,
+                              tickwidth=2,tickfont=dict(color=axis_ink,size=12),title_font=dict(color=axis_ink,size=13))
+            chart.update_xaxes(gridcolor=grid,zeroline=False,tickformat=",.2f",hoverformat=",.2f",**axis_style)
+            chart.update_yaxes(gridcolor=grid,zeroline=False,tickformat=",.2f",hoverformat=",.2f",**axis_style)
             st.plotly_chart(chart,use_container_width=True)
             st.caption(
                 f"Spot ₹{spot:,.2f} (blue marker) · Short call strike ₹{strike:,.2f} "
@@ -395,15 +409,14 @@ if phone and not legacy:
             (primary_pages[0], "Home", ":material/home:", "OTM CE Home"),
             (FUTURES_PAGE, "Futures", ":material/trending_down:", "Discounted Futures"),
             (INSURANCE_PAGE, "Insure", ":material/shield:", "Cheap Insurance"),
-            (primary_pages[1], "Scan", ":material/search:", "Market Screener"),
-            (primary_pages[2], "Strategy", ":material/show_chart:", "Strategy Builder"),
-            (primary_pages[3], "Trades", ":material/work_outline:", "Manage Trade"),
+            (primary_pages[3], "My Trades", ":material/work_outline:", "My Trades"),
             (primary_pages[4], "Settings", ":material/settings:", "Settings"),
             (TERMINAL_PAGE, "Terminal", ":material/terminal:", "Local Termux console"),
         ]
         dock = st.columns(len(dock_pages), gap="small")
         for i, (target, label, icon, full_label) in enumerate(dock_pages):
+            selected = page == target or (target == primary_pages[4] and page in (primary_pages[1], primary_pages[2]))
             dock[i].button(label, icon=icon, key=f"ccs_ios_nav_{i}",
-                           type="primary" if page == target else "secondary",
+                           type="primary" if selected else "secondary",
                            use_container_width=True, help=full_label,
                            on_click=navigate, args=(target,))
