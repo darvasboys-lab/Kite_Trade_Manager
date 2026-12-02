@@ -537,6 +537,62 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 .stApp .st-key-ccs_ios_connect [data-testid="stFormSubmitButton"] button p {
   color:#fff !important;
 }
+
+/* Final dock-specific contract: Streamlit versions may nest icon + text in
+   different flex wrappers. Stack both the button and every such wrapper.
+   This is intentionally after the shared mobile/button/theme rules. */
+.stApp .st-key-ccs_ios_dock {
+  padding:6px 4px calc(7px + env(safe-area-inset-bottom, 0px)) !important;
+  background:var(--surface) !important;
+  box-shadow:0 -3px 14px rgba(0,0,0,.05);
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
+  display:grid !important;
+  grid-template-columns:repeat(7,minmax(0,1fr)) !important;
+  gap:2px !important;
+}
+.stApp .st-key-ccs_ios_dock :is([data-testid="stColumn"],[data-testid="stButton"],[data-testid="stElementContainer"]) {
+  width:100% !important; min-width:0 !important; max-width:100% !important;
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button {
+  box-sizing:border-box !important; display:flex !important;
+  flex-direction:column !important; flex-wrap:nowrap !important;
+  align-items:center !important; justify-content:center !important;
+  width:100% !important; min-width:0 !important; max-width:100% !important;
+  height:58px !important; min-height:58px !important;
+  padding:4px 0 !important; gap:4px !important; margin:0 !important;
+  border:0 !important; border-radius:10px !important;
+  background:transparent !important; color:var(--muted) !important;
+  white-space:nowrap !important; overflow-wrap:normal !important;
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button[kind="primary"] {
+  background:var(--tint) !important; color:var(--text) !important;
+}
+.stApp .st-key-ccs_ios_dock button :is(div,span):has([data-testid="stIconMaterial"]):has(p),
+.stApp .st-key-ccs_ios_dock button :is(div,span):has(svg):has(p) {
+  display:flex !important; flex-direction:column !important; flex-wrap:nowrap !important;
+  align-items:center !important; justify-content:center !important;
+  width:100% !important; min-width:0 !important; gap:4px !important;
+}
+.stApp .st-key-ccs_ios_dock button [data-testid="stIconMaterial"] {
+  display:block !important; flex:0 0 auto !important; width:22px !important;
+  height:22px !important; font-size:22px !important; line-height:22px !important;
+  margin:0 auto !important; text-align:center !important;
+}
+.stApp .st-key-ccs_ios_dock button :is([data-testid="stMarkdownContainer"],[data-testid="stMarkdownContainer"] > div) {
+  display:block !important; flex:0 0 auto !important; width:100% !important;
+  min-width:0 !important; max-width:100% !important; margin:0 !important;
+  text-align:center !important;
+}
+.stApp .st-key-ccs_ios_dock button p {
+  display:block !important; width:100% !important; min-width:0 !important;
+  font-size:clamp(8px,2.7vw,11px) !important; line-height:1.1 !important;
+  font-weight:550 !important; margin:0 !important; padding:0 !important;
+  white-space:nowrap !important; overflow-wrap:normal !important;
+  word-break:normal !important; text-align:center !important;
+  color:inherit !important;
+}
+
 """
 
 
