@@ -79,12 +79,12 @@ def home_shortcut():
         account=vault.data["account"]
         seen=ledger.reviewed(account)
         pending=sum(account+":"+r["id"] not in seen for r in st.session_state.get(gmail.ROWS,{}).values())
-    label=f"Current positions · {count} stocks"
+    label=f"**Current positions**  ·  {count} {'stock' if count==1 else 'stocks'}"
     if pending:
         label+=f" · {pending} Gmail to review"
     if unread:
         label+=f" · {unread} alerts"
-    if st.button(label,key="ccs_positions_home",use_container_width=True,
+    if st.button(label,key="ccs_positions_home",use_container_width=True,icon=":material/account_balance_wallet:",
                  on_click=lambda:st.session_state.update({ "ccs_selective_page":PAGE, "ccs_positions_section":"Current positions", VIEW:"Payoff" })):
         st.rerun(scope="app")
 
