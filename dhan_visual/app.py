@@ -82,12 +82,14 @@ if legacy:
     with otm_home:
         from dhan_visual.otm_home import render_otm_home
         render_otm_home()
+        current_positions_ui.page_footer("01")
     
     with search:
         # Preserve the original complete Page 1, now Page 2.
         # Full quote/technical jobs continue offscreen when Home is selected.
         from dhan_visual.screener_ui import render_screener
         render_screener()
+        current_positions_ui.page_footer("02")
     
     with settings:
         with st.container(key="ccs_legacy_settings_panel"):
@@ -98,6 +100,7 @@ if legacy:
             render_dhan_settings()
             render_settings()
             gmail_trade_ui.settings()
+            current_positions_ui.page_footer("05")
 else:
     from dhan_visual.selective_scan import render_selective_home, render_selective_market
     from dhan_visual.broker_control import broker_allowed
@@ -143,11 +146,14 @@ else:
     if page == "◎ OTM CE Home":
         current_positions_ui.home_shortcut()
         render_selective_home()
+        current_positions_ui.page_footer("03.1" if st.session_state.get("ccs_stock_strategy_active") else "01")
     elif page == "⌕ Market Screener":
         render_selective_market()
+        current_positions_ui.page_footer("02")
     elif page == "◇ Strategy Builder":
         from dhan_visual.stock_strategy_ui import render_independent_strategy
         render_independent_strategy()
+        current_positions_ui.page_footer("03.1" if st.session_state.get("ccs_stock_strategy_active") else "03")
     elif page == "⚙ Settings":
         with st.container(key="ccs_settings_panel"):
             if phone:
@@ -157,6 +163,7 @@ else:
             render_dhan_settings()
             render_settings()
             gmail_trade_ui.settings()
+            current_positions_ui.page_footer("05")
     else:
         manage = st.container()
 
@@ -198,6 +205,7 @@ if manage is not None:
             pv=plan(position,int(batches),full_costs)
         except ValueError as exc:
             st.error(f"No valid buying schedule: {exc}")
+            current_positions_ui.page_footer("04")
             st.stop()
 
         with st.expander("Edit demo market prices and fill progress",expanded=False):
@@ -358,6 +366,8 @@ if manage is not None:
             st.warning("The partially uncovered short-call exposure can have substantial downside and upside risk. The conditional profit cap only applies if all required shares actually fill. Profit target is an advisory; no closing order is ever sent.")
             st.caption("Before any future Dhan connection, reconcile original first-batch fills, options transaction credit, expiry/lot size, holdings and today's tradebook, mark-data freshness, account funds and service isolation from ResultBot.")
 
+
+        current_positions_ui.page_footer("04")
 
 # The phone dock uses genuine Streamlit buttons, never transformed radio labels.
 # Render after the selected content; CSS anchors only this named container.

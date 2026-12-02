@@ -1,5 +1,6 @@
 """Local confirmed-position ledger and advisory price ladders. No order APIs."""
 import sqlite3
+import json
 import math
 import re
 from contextlib import contextmanager
@@ -28,6 +29,9 @@ def db(path=None):
           kind TEXT NOT NULL, expiry TEXT NOT NULL, strike REAL NOT NULL, side TEXT NOT NULL,
           qty INTEGER NOT NULL, price REAL NOT NULL, source TEXT NOT NULL,
           reference TEXT UNIQUE, message TEXT, created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS fill_corrections(id INTEGER PRIMARY KEY, fill_id INTEGER NOT NULL,
+          action TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT, created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS voided_fills(fill_id INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS reviewed(message TEXT PRIMARY KEY, status TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS plans(symbol TEXT PRIMARY KEY, anchor REAL NOT NULL,
           batch INTEGER NOT NULL, max_batches INTEGER NOT NULL, step REAL NOT NULL,
@@ -100,7 +104,7 @@ def _fold(rows):
 
 
 def _positions(con):
-    return _fold(con.execute("SELECT * FROM fills ORDER BY id"))
+    return _fold(con.execute("SELECT * FROM fills WHERE id NOT IN (SELECT fill_id FROM voided_fills) ORDER BY id"))
 
 
 def positions(path=None):
@@ -405,3 +409,87 @@ def set_direction_alerts(symbol,buy,reduce,path=None):
         for direction,enabled in (("add",buy),("reduce",reduce)):
             if not enabled:
                 con.execute("UPDATE alert_delivery SET state='cancelled' WHERE state='pending' AND alert_id IN (SELECT id FROM alerts WHERE symbol=? AND direction=?)",(symbol,direction))
+
+
+def fills(symbol=None,path=None):
+    """Active execution history; voids remain in the audit trail and reserve Gmail IDs."""
+    with db(path) as con:
+        sql="SELECT * FROM fills WHERE id NOT IN (SELECT fill_id FROM voided_fills)"
+        args=()
+        if symbol is not None:
+            sql+=" AND symbol=?"
+            args=(symbol,)
+        return [dict(r) for r in con.execute(sql+" ORDER BY id",args)]
+
+
+def _invalidate_plan(con,symbol):
+    # Corrections and call changes can invalidate opening batches or strike ceilings.
+    # Preserve history, but require an explicit review before sending further advice.
+    con.execute("UPDATE plans SET enabled=0,revision=revision+1 WHERE symbol=?",(symbol,))
+    con.execute("UPDATE batch_policy SET buy_alert=0,reduce_alert=0 WHERE symbol=?",(symbol,))
+    con.execute("UPDATE alert_delivery SET state='cancelled' WHERE state='pending' AND alert_id IN (SELECT id FROM alerts WHERE symbol=?)",(symbol,))
+
+
+def correct_fill(fill_id,expected,values=None,*,path=None):
+    """Correct/void a record, never simulate a closing trade or release a Gmail reference."""
+    with db(path) as con:
+        con.execute("BEGIN IMMEDIATE")
+        row=con.execute("SELECT * FROM fills WHERE id=? AND id NOT IN (SELECT fill_id FROM voided_fills)",(fill_id,)).fetchone()
+        if row is None or dict(row)!=expected:
+            raise ValueError("Entry changed or was removed. Reload before editing.")
+        old=dict(row)
+        after=None
+        if values is None:
+            con.execute("INSERT INTO voided_fills VALUES(?)",(fill_id,))
+        else:
+            symbol,leg=valid_fill(*values)
+            after=dict(old,symbol=symbol,kind=leg.kind,expiry=leg.expiry,strike=leg.strike,
+                       side=leg.side,qty=leg.units,price=leg.price)
+            con.execute("UPDATE fills SET symbol=?,kind=?,expiry=?,strike=?,side=?,qty=?,price=? WHERE id=?",
+                        (symbol,leg.kind,leg.expiry,leg.strike,leg.side,leg.units,leg.price,fill_id))
+        con.execute("INSERT INTO fill_corrections(fill_id,action,before_json,after_json,created) VALUES(?,?,?,?,?)",
+                    (fill_id,"void" if after is None else "edit",json.dumps(old),json.dumps(after),stamp()))
+        for symbol in {old["symbol"],after["symbol"] if after else old["symbol"]}:
+            _invalidate_plan(con,symbol)
+
+
+def record_call(symbol,expiry,strike,qty,premium,*,close=None,path=None):
+    """Record a real sell, buyback, or atomic roll; no broker mutation."""
+    with db(path) as con:
+        con.execute("BEGIN IMMEDIATE")
+        if close is not None:
+            old_expiry,old_strike,old_qty,old_price=close
+            symbol,leg=valid_fill(symbol,"CE",old_expiry,old_strike,"Buy",old_qty,old_price)
+            available=sum(-r["qty"] for r in _positions(con) if r["symbol"]==symbol and r["kind"]=="CE"
+                          and r["expiry"]==old_expiry and r["strike"]==old_strike and r["qty"]<0)
+            if old_qty>available:
+                raise ValueError("Buyback exceeds the confirmed open short quantity.")
+            _insert(con,symbol,leg,"Manual CE buyback",None,None)
+        if qty is not None:
+            symbol,leg=valid_fill(symbol,"CE",expiry,strike,"Sell",qty,premium)
+            _insert(con,symbol,leg,"Manual CE sale",None,None)
+        elif close is None:
+            raise ValueError("Enter a confirmed call execution.")
+        _invalidate_plan(con,symbol)
+
+
+def revise_batch_plan(symbol,total,done,target,anchor,step,buy,reduce,*,strike=0.,path=None):
+    """Explicitly rebase a reviewed advisory ladder on confirmed shares."""
+    if not 2<=total<=20 or not 1<=done<=total or not math.isfinite(anchor) or anchor<=0 or not .1<=step<=5 or step*(total-1)>=100:
+        raise ValueError("Invalid batch settings.")
+    with db(path) as con:
+        con.execute("BEGIN IMMEDIATE")
+        rows=_positions(con)
+        qty=equity_qty(rows,symbol)
+        if qty<=0 or target<qty or (done==total and target!=qty) or (done<total and target-qty<total-done):
+            raise ValueError("Target must accommodate confirmed shares and remaining batches.")
+        if strike:
+            matching=sum(-r["qty"] for r in rows if r["symbol"]==symbol and r["kind"]=="CE" and r["qty"]<0 and r["strike"]==strike)
+            if matching!=target:
+                raise ValueError("Selected call strike must cover the target share quantity.")
+        _invalidate_plan(con,symbol)
+        old=con.execute("SELECT revision FROM plans WHERE symbol=?",(symbol,)).fetchone()
+        revision=old[0] if old else 1
+        batch=max(1,math.ceil((target-qty)/max(1,total-done)))
+        con.execute("INSERT OR REPLACE INTO plans VALUES(?,?,?,?,?,?,?)",(symbol,anchor,batch,total,step,int(bool(buy or reduce)),revision))
+        con.execute("INSERT OR REPLACE INTO batch_policy VALUES(?,?,?,?,?,?,?,?)",(symbol,qty,done,target,strike,"fixed",int(bool(buy)),int(bool(reduce))))

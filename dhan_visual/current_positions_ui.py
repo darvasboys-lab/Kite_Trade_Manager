@@ -1,5 +1,6 @@
 """Current Positions screen and local advisory notification delivery."""
 import time
+import math
 import sqlite3
 from datetime import datetime, time as clock_time
 import streamlit as st
@@ -14,6 +15,8 @@ LAST="ccs_position_poll"
 QUOTES="ccs_position_quotes"
 NATIVE="ccs_position_native"
 SETUP="ccs_position_setup_context"
+VIEW="ccs_position_view"
+SELECTED="ccs_position_selected"
 
 
 def alert_text(a):
@@ -131,6 +134,7 @@ def setup_form(ctx):
                 missing=True
             else:
                 entries.append((int(qty),float(price)))
+    sold=st.radio("Call option already sold?",["No","Yes"],horizontal=True,key=key+"_sold")=="Yes"
     if missing:
         st.caption("Enter the actual quantity and price or amount for each completed batch.")
         return
@@ -140,7 +144,6 @@ def setup_form(ctx):
     a.metric("Shares held",held)
     b.metric("Weighted average",f"₹{cost/held:,.2f}")
     st.caption(f"Invested amount ₹{cost:,.2f} · First batch reference ₹{entries[0][1]:,.2f}")
-    sold=st.radio("Call option already sold?",["No","Yes"],horizontal=True,key=key+"_sold")=="Yes"
     call=None
     strike=0.
     if sold:
@@ -267,7 +270,9 @@ def review_gmail():
 
 def plot(rows):
     import plotly.graph_objects as go
-    symbol=st.selectbox("Stock payoff",sorted({r["symbol"] for r in rows}),key="ccs_position_plot_symbol")
+    symbols=sorted({r["symbol"] for r in rows})
+    preferred=st.session_state.get(SELECTED)
+    symbol=st.selectbox("Stock payoff",symbols,index=symbols.index(preferred) if preferred in symbols else 0,key="ccs_position_plot_symbol")
     chosen=[r for r in rows if r["symbol"]==symbol]
     expiries=sorted({r["expiry"] for r in chosen if r["kind"]!="Equity"})
     expiry=st.selectbox("Expiry scenario",expiries,key="ccs_position_plot_expiry") if expiries else ""
@@ -281,7 +286,13 @@ def plot(rows):
     hi=max([anchor]+references)*1.3
     points=sorted({lo,hi,anchor,*[l.strike for l in legs if l.strike>0],*[lo+(hi-lo)*i/100 for i in range(101)]})
     fig=go.Figure(go.Scatter(x=points,y=[payoff(legs,x) for x in points],mode="lines",line=dict(color="#268463")))
+    fig.data[0].name="Combined payoff"
+    fig.data[0].showlegend=True
+    equity=[l for l in legs if l.kind=="Equity"]
+    if equity and len(equity)<len(legs):
+        fig.add_scatter(x=points,y=[payoff(equity,x) for x in points],mode="lines",name="Equity only",line=dict(dash="dash",color="#8793a5"))
     fig.add_hline(y=0,line_dash="dot")
+    fig.update_layout(legend=dict(orientation="h"))
     fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=330,
                       margin=dict(l=8,r=8,t=10,b=10),xaxis_title="Expiry stock price (₹)",yaxis_title="Open-position P&L (₹)")
     fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f")
@@ -290,7 +301,15 @@ def plot(rows):
     st.plotly_chart(fig,use_container_width=True)
     summary=payoff_summary(legs)
     st.caption("Expiry scenario for selected month plus equity; excludes other expiries, realised P&L, charges and settlement. Verify expired contracts manually.")
+    a,b=st.columns(2)
+    money=lambda v: "Unlimited" if math.isinf(v) else f"₹{v:,.2f}"
+    a.metric("Maximum profit",money(summary["max_profit"]))
+    b.metric("Maximum loss",money(summary["max_loss"]))
     st.caption("Breakeven: "+(", ".join(f"₹{x:.2f}" for x in summary["breakevens"]) or "None"))
+    short=sum(l.units for l in legs if l.kind=="CE" and l.side=="Sell")
+    shares=sum(l.units if l.side=="Buy" else -l.units for l in equity)
+    if short>max(0,shares):
+        st.warning(f"{short-max(0,shares):,} short call units are not covered by equity in this expiry scenario.")
 
 
 def alert_settings(rows):
@@ -375,27 +394,211 @@ def alert_settings(rows):
                 st.rerun()
 
 
+def page_footer(code):
+    st.divider()
+    st.caption("CCS Terminal  ·  PAGE "+code)
+
+
+def _choose_stock(rows,key):
+    symbols=sorted({r["symbol"] for r in rows})
+    preferred=st.session_state.get(SELECTED)
+    return st.selectbox("Stock",symbols,index=symbols.index(preferred) if preferred in symbols else 0,key=key)
+
+
+def _go(view,symbol=None):
+    st.session_state[VIEW]=view
+    if symbol is not None:
+        st.session_state[SELECTED]=symbol
+
+
+def overview(rows):
+    if not rows:
+        st.caption("No confirmed open positions. Use Add / edit to enter existing holdings.")
+    for symbol in sorted({r["symbol"] for r in rows}):
+        chosen=[r for r in rows if r["symbol"]==symbol]
+        eq=next((r for r in chosen if r["kind"]=="Equity"),None)
+        calls=[r for r in chosen if r["kind"]=="CE" and r["qty"]<0]
+        qty=eq["qty"] if eq else 0
+        short=sum(-r["qty"] for r in calls)
+        premium=sum(-r["qty"]*r["avg"] for r in calls)
+        with st.container(border=True):
+            st.subheader(symbol)
+            a,b=st.columns(2)
+            a.metric("Shares",f"{qty:,}")
+            b.metric("Average",f"₹{eq['avg']:,.2f}" if eq else "—")
+            if eq:
+                st.caption(f"Open equity cost ₹{qty*eq['avg']:,.2f}")
+            for r in calls:
+                st.write(f"{r['strike']:,.2f} CE · {r['expiry']} · {-r['qty']:,} units @ ₹{r['avg']:,.2f}")
+            if calls:
+                st.caption(f"Open CE entry premium ₹{premium:,.2f} · {min(max(qty,0),short):,} covered / {max(0,short-max(qty,0)):,} uncovered units (all open expiries)")
+                if qty>0 and qty==short and len({r["expiry"] for r in calls})==1:
+                    st.caption(f"Equity cost less open CE entry premium per share: ₹{eq['avg']-premium/qty:,.2f}")
+                if short>max(qty,0):
+                    st.warning("Partial or uncovered calls: upside loss may be unlimited.")
+            else:
+                st.caption("No open sold CE")
+            p=ledger.plans().get(symbol)
+            policy=ledger.policies().get(symbol)
+            if p and policy:
+                schedule=ledger.batch_schedule(p,policy,qty)
+                done=policy["opening_done"]+sum(item["remaining"]==0 for item in schedule)
+                st.caption(f"Batches {done}/{p['max_batches']} · {p['max_batches']-done} remaining · Alerts {'on' if p['enabled'] else 'off'}")
+            a,b,c=st.columns(3)
+            a.button("Edit",key="pos_edit_"+symbol,on_click=_go,args=("Add / edit",symbol),use_container_width=True)
+            b.button("Sold CE",key="pos_call_"+symbol,on_click=_go,args=("Sold CE",symbol),use_container_width=True)
+            c.button("Payoff",key="pos_payoff_"+symbol,on_click=_go,args=("Payoff",symbol),use_container_width=True)
+
+
+def edit_entries():
+    preferred=st.session_state.get(SELECTED,"")
+    st.subheader("Add a confirmed execution")
+    with st.form("ccs_manual_fill",clear_on_submit=True):
+        values=inputs("manual",{"symbol":preferred,"price":.01})
+        confirmed=st.checkbox("Actual executed trade, not a planned order")
+        if st.form_submit_button("Save confirmed position",use_container_width=True):
+            if not confirmed:
+                st.warning("Confirm the actual execution.")
+            else:
+                try:
+                    if values[1]=="CE" and values[4]=="Sell":
+                        ledger.record_call(values[0],values[2],values[3],values[5],values[6])
+                    else:
+                        ledger.add_fill(*values)
+                    st.session_state[SELECTED]=values[0]
+                    st.rerun()
+                except (ValueError,sqlite3.Error,OSError) as exc:
+                    st.error(str(exc))
+    history=ledger.fills()
+    if not history:
+        return
+    st.subheader("Edit or remove incorrect entries")
+    st.caption("Corrections are audited; removal is not a sale. Imported trade IDs stay reserved. Corrections pause affected alerts until reviewed.")
+    syms=sorted({r["symbol"] for r in history})
+    symbol=st.selectbox("Transaction history stock",syms,index=syms.index(preferred) if preferred in syms else 0,key="ccs_history_symbol")
+    entries={r["id"]:r for r in history if r["symbol"]==symbol}
+    fill_id=st.selectbox("Execution",list(entries),format_func=lambda i: f"#{i} · {entries[i]['side']} {entries[i]['kind']} · {entries[i]['qty']:,} @ ₹{entries[i]['price']:,.2f} · {entries[i]['expiry']} · {entries[i]['strike']:,.2f}")
+    row=entries[fill_id]
+    with st.form("ccs_edit_"+str(fill_id)):
+        values=inputs("edit_"+str(fill_id),row)
+        confirmed=st.checkbox("Confirm this correction to the recorded execution")
+        if st.form_submit_button("Save correction"):
+            if not confirmed:
+                st.warning("Confirm correction first.")
+            else:
+                try:
+                    ledger.correct_fill(fill_id,row,values)
+                    st.rerun()
+                except (ValueError,sqlite3.Error,OSError) as exc:
+                    st.error(str(exc))
+    with st.form("ccs_void_"+str(fill_id)):
+        confirmed=st.checkbox("This entry is incorrect; remove it from the position calculation")
+        if st.form_submit_button("Remove incorrect entry"):
+            if not confirmed:
+                st.warning("Confirm removal first.")
+            else:
+                try:
+                    ledger.correct_fill(fill_id,row)
+                    st.rerun()
+                except (ValueError,sqlite3.Error,OSError) as exc:
+                    st.error(str(exc))
+
+
+def manage_calls(rows):
+    if not rows:
+        st.caption("Add equity in Add / edit first.")
+        return
+    symbol=_choose_stock(rows,"ccs_call_symbol")
+    chosen=[r for r in rows if r["symbol"]==symbol]
+    shares=ledger.equity_qty(rows,symbol)
+    calls=[r for r in chosen if r["kind"]=="CE" and r["qty"]<0]
+    st.caption(f"Confirmed equity: {shares:,} shares · Open short calls: {sum(-r['qty'] for r in calls):,} units")
+    action=st.radio("Call management",["Add sold CE"]+(["Buy back CE","Roll over CE"] if calls else []),horizontal=True,key="ccs_call_action")
+    close=None
+    old=None
+    if action!="Add sold CE":
+        idx=st.selectbox("Open short CE",range(len(calls)),format_func=lambda i: f"{calls[i]['expiry']} · {calls[i]['strike']:,.2f} CE · {-calls[i]['qty']:,} units")
+        old=calls[idx]
+    with st.form("ccs_call_form_"+symbol+action+str(old)):
+        if old:
+            close_qty=st.number_input("Actual buyback units",min_value=1,max_value=-old["qty"],value=-old["qty"],step=1)
+            close_price=st.number_input("Actual buyback premium per unit (₹)",min_value=.01,value=None,step=.05,format="%.2f")
+            close=(old["expiry"],old["strike"],int(close_qty),close_price)
+        expiry=""
+        strike=0.
+        units=None
+        price=None
+        if action!="Buy back CE":
+            expiry=st.text_input("Actual expiry month (e.g. DEC-26)").strip().upper()
+            strike=st.number_input("Actual sold CE strike (₹)",min_value=.01,value=None,step=.05,format="%.2f")
+            lot=st.number_input("Actual contract lot size",min_value=1,value=None,step=1)
+            lots=st.number_input("Lots sold",min_value=1,value=1,step=1)
+            units=int(lot*lots) if lot else None
+            price=st.number_input("Actual premium received per unit (₹)",min_value=.01,value=None,step=.05,format="%.2f")
+        confirmed=st.checkbox("I confirm these are actual completed executions")
+        if st.form_submit_button("Save confirmed CE execution",use_container_width=True):
+            if not confirmed or (close and close[-1] is None) or (action!="Buy back CE" and (units is None or strike is None or price is None)):
+                st.warning("Enter and confirm all execution details.")
+            else:
+                try:
+                    ledger.record_call(symbol,expiry,strike,units,price,close=close)
+                    st.rerun()
+                except (ValueError,sqlite3.Error,OSError) as exc:
+                    st.error(str(exc))
+    st.caption("Buybacks and rolls preserve realized P&L. Call changes pause the existing batch plan; review Page 04.5.")
+
+
+def review_batch_plan(rows):
+    symbols=sorted({r["symbol"] for r in rows if r["kind"]=="Equity" and r["qty"]>0})
+    if not symbols:
+        return
+    with st.expander("Review / edit complete batch plan"):
+        sym=st.selectbox("Plan stock",symbols,key="ccs_revise_symbol")
+        p=ledger.plans().get(sym,{})
+        policy=ledger.policies().get(sym,{})
+        eq=next(r for r in rows if r["symbol"]==sym and r["kind"]=="Equity")
+        qty=eq["qty"]
+        total=st.number_input("Total planned batches",min_value=2,max_value=20,value=int(p.get("max_batches",5)),key="rev_total_"+sym)
+        done=st.number_input("Confirmed completed batches",min_value=1,max_value=int(total),value=min(int(total),int(policy.get("opening_done",1))),key="rev_done_"+sym)
+        with st.form("ccs_revise_"+sym):
+            target=st.number_input("Target total shares",min_value=qty,value=max(qty,int(policy.get("target_qty",qty+int(total)-int(done)))),step=1)
+            anchor=st.number_input("Reviewed first-batch reference (₹)",min_value=.01,value=float(p.get("anchor",eq["avg"])),format="%.2f")
+            step=st.number_input("Price step (%)",min_value=.1,max_value=5.,value=float(p.get("step",1.)),format="%.2f")
+            strikes=sorted({r["strike"] for r in rows if r["symbol"]==sym and r["kind"]=="CE" and r["qty"]<0})
+            strike=st.selectbox("Optional call strike ceiling",[0.]+strikes,format_func=lambda s: f"₹{s:,.2f}" if s else "No call ceiling")
+            buy=st.checkbox("Enable buying alerts",value=False)
+            reduce=st.checkbox("Enable reduction alerts",value=False)
+            if st.form_submit_button("Save reviewed fixed-step plan"):
+                try:
+                    ledger.revise_batch_plan(sym,int(total),int(done),int(target),anchor,step,buy,reduce,strike=strike)
+                    st.rerun()
+                except (ValueError,sqlite3.Error,OSError) as exc:
+                    st.error(str(exc))
+
+
 def render():
     st.header("Current positions")
     if st.session_state.get(SETUP):
         setup_form(st.session_state[SETUP])
-        st.divider()
-    with st.expander("Add existing position / confirmed manual fill"):
-        with st.form("ccs_manual_fill",clear_on_submit=True):
-            values=inputs("manual")
-            if st.form_submit_button("Save confirmed position",use_container_width=True):
-                try:
-                    ledger.add_fill(*values)
-                    st.rerun()
-                except (ValueError,sqlite3.Error,OSError) as exc:
-                    st.error(str(exc))
+        page_footer("04.2")
+        return
     rows=[r for r in ledger.positions() if r["qty"]]
-    if rows:
-        import pandas as pd
-        st.dataframe(pd.DataFrame(rows).drop(columns=["realized"]),hide_index=True,use_container_width=True,
-                     column_config={"avg":st.column_config.NumberColumn("Average ₹",format="₹%.2f"),"strike":st.column_config.NumberColumn("Strike ₹",format="₹%.2f"),"qty":st.column_config.NumberColumn("Quantity",format="%d")})
-        plot(rows)
+    views=["Overview","Add / edit","Sold CE","Payoff","Alerts","Gmail"]
+    view=st.radio("Positions section",views,horizontal=True,key=VIEW)
+    if view=="Overview":
+        overview(rows)
+    elif view=="Add / edit":
+        edit_entries()
+    elif view=="Sold CE":
+        manage_calls(rows)
+    elif view=="Payoff":
+        if rows:
+            plot(rows)
+        else:
+            st.caption("No open positions.")
+    elif view=="Alerts":
+        review_batch_plan(rows)
+        alert_settings(rows)
     else:
-        st.caption("No confirmed open positions. Enter existing holdings and F&O legs once.")
-    review_gmail()
-    alert_settings(rows)
+        review_gmail()
+    page_footer(dict(zip(views,["04.1","04.2","04.3","04.4","04.5","04.6"]))[view])
