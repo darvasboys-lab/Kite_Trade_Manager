@@ -598,11 +598,23 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 }
 .stApp .st-key-ccs_ios_dock :is(button,a) p {
   display:block !important; width:100% !important; min-width:0 !important;
-  font-size:clamp(10px,2.8vw,12px) !important; line-height:1.1 !important;
+  font-size:clamp(9px,2.65vw,12px) !important; line-height:1.15 !important;
   font-weight:550 !important; margin:0 !important; padding:0 !important;
   white-space:nowrap !important; overflow-wrap:normal !important;
   word-break:normal !important; text-align:center !important;
   color:inherit !important;
+}
+/* At very narrow widths only the longest labels may wrap, with a fixed
+   two-line label area so icons remain aligned. */
+@media (max-width:340px) {
+  .stApp .st-key-ccs_ios_dock :is(button,a) p {
+    white-space:normal !important; overflow-wrap:normal !important;
+    min-height:2.3em; display:flex !important; align-items:center;
+    justify-content:center;
+  }
+  .stApp .st-key-ccs_ios_dock [data-testid="stButton"] button {
+    height:64px !important; min-height:64px !important;
+  }
 }
 
 .stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a {
