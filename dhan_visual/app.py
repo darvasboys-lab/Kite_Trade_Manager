@@ -115,7 +115,9 @@ else:
         st.button("Unlock / renew FYERS", key="ccs_mobile_quick_login",
                   type="primary", use_container_width=True,
                   on_click=lambda: st.session_state.update(ccs_selective_page="⚙ Settings"))
-    pages = ["◎ OTM CE Home", "⌕ Market Screener", "◇ Strategy Builder", "▥ Manage Trade", "⚙ Settings"]
+    primary_pages = ["◎ OTM CE Home", "⌕ Market Screener", "◇ Strategy Builder", "▥ Manage Trade", "⚙ Settings"]
+    from dhan_visual.opportunity_tabs import INSURANCE_PAGE,FUTURES_PAGE,render_insurance,render_discounted_futures
+    pages = primary_pages+[INSURANCE_PAGE,FUTURES_PAGE]
     if phone:
         # Authoritative page state is independent of native button widget keys.
         if st.session_state.get("ccs_selective_page") not in pages:
@@ -144,7 +146,18 @@ else:
             state = "pending"
         st.markdown(f'<div class="ccs-ios-status"><span class="ccs-ios-dot {state}"></span>'
                     f'{broker} · {status}</div>', unsafe_allow_html=True)
-    if page == "◎ OTM CE Home":
+    if phone:
+        with st.container(key="ccs_opportunity_nav"):
+            left,right=st.columns(2)
+            left.button("Cheap Insurance",key="ccs_nav_insurance",type="primary" if page==INSURANCE_PAGE else "secondary",use_container_width=True,on_click=lambda:st.session_state.update(ccs_selective_page=INSURANCE_PAGE))
+            right.button("Discounted Futures",key="ccs_nav_discount",type="primary" if page==FUTURES_PAGE else "secondary",use_container_width=True,on_click=lambda:st.session_state.update(ccs_selective_page=FUTURES_PAGE))
+    if page == INSURANCE_PAGE:
+        render_insurance()
+        current_positions_ui.page_footer("06")
+    elif page == FUTURES_PAGE:
+        render_discounted_futures()
+        current_positions_ui.page_footer("07")
+    elif page == "◎ OTM CE Home":
         current_positions_ui.home_shortcut()
         render_selective_home()
         current_positions_ui.page_footer("03.1" if st.session_state.get("ccs_stock_strategy_active") else "01")
@@ -370,7 +383,7 @@ if phone and not legacy:
     with st.container(key="ccs_ios_dock"):
         dock = st.columns(5, gap="small")
         for i, (target, label, icon) in enumerate(zip(
-            pages, ("Home", "Screener", "Strategy", "Trades", "Settings"),
+            primary_pages, ("Home", "Screener", "Strategy", "Trades", "Settings"),
             (":material/home:", ":material/search:", ":material/show_chart:",
              ":material/work_outline:", ":material/settings:"),
         )):

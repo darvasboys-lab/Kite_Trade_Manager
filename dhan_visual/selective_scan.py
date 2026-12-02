@@ -215,8 +215,7 @@ def run_automatic_batch(access, available, snapshot, *, now=None):
 @st.fragment(run_every="3s")
 def _automatic_scan_heartbeat():
     """Only mounted on Home; never continue after navigation or logout."""
-    if (st.session_state.get(FUTURES_STATE)
-            or st.session_state.get("ccs_stock_strategy_active")
+    if (st.session_state.get("ccs_stock_strategy_active")
             or st.session_state.get("ccs_legacy_full_scan")
             or st.session_state.get("ccs_selective_page") != "◎ OTM CE Home"):
         return
@@ -285,7 +284,6 @@ def _strategy_cell_callback(key, frame, entries, expiry, snapshot_key, scan_day)
     """Callback uses the exact displayed snapshot, never a newly sorted frame."""
     if (st.session_state.get("ccs_selective_page") != "◎ OTM CE Home"
             or st.session_state.get("ccs_legacy_full_scan")
-            or st.session_state.get(FUTURES_STATE)
             or st.session_state.get("ccs_stock_strategy_active")):
         return
     access = connected_fyers()
@@ -830,7 +828,6 @@ def render_selective_home():
                                          key="selective_r1_choice")
                 st.caption("Call strike ≥ 5% above CMP. Startup refresh is automatic.")
                 apply = st.form_submit_button("Apply filters / Start scan", type="primary", use_container_width=True)
-                show_futures = st.form_submit_button("Show futures · < ₹7L", use_container_width=True)
     else:
         with st.container():
             with st.form("selective_scan_filters"):
@@ -854,26 +851,10 @@ def render_selective_home():
                                      horizontal=True, key="selective_r1_choice",
                                      help="Above R1 only excludes both below/equal R1 and unknown R1. "
                                           "History is requested only after contract and CE filters.")
-                note, action, future_action = st.columns([2, 1, 1])
+                note, action = st.columns([2, 1])
                 note.caption("No market-data requests before Start scan.")
                 apply = action.form_submit_button("Apply filters / Start scan", type="primary",
                                                  use_container_width=True)
-                show_futures = future_action.form_submit_button("Show futures · < ₹7L", use_container_width=True)
-    if show_futures:
-        if phone_layout():
-            from .mobile_refresh import JOB
-            job = st.session_state.get(JOB)
-            if job and not job["future"].done():
-                st.warning("Cancel or finish the background refresh before requesting futures.")
-                return
-        if snapshot:
-            snapshot["auto_scan"] = False
-        render_futures_discount_request(access, universe, expiry)
-    if apply:
-        st.session_state.pop(FUTURES_STATE, None)
-    elif st.session_state.get(FUTURES_STATE):
-        render_futures_discount(access, universe, expiry)
-        return
     if phone_layout():
         from .mobile_refresh_ui import render_mobile_refresh
         render_mobile_refresh(access, universe,
