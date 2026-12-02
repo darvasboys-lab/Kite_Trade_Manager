@@ -397,7 +397,11 @@ def plot(rows):
     equity=[l for l in legs if l.kind=="Equity"]
     if equity and len(equity)<len(legs):
         fig.add_scatter(x=points,y=[payoff(equity,x) for x in points],mode="lines",name="Equity only",line=dict(dash="dash",color="#8793a5"))
-    fig.add_hline(y=0,line_dash="dot")
+    dark=bool(st.session_state.get("ccs_dark_mode"))
+    ink="#dce5f2" if dark else "#344054"
+    grid="#34404e" if dark else "#dce1e8"
+    muted="#9caac0" if dark else "#667085"
+    fig.add_hline(y=0,line_dash="dot",line_color=muted,line_width=1)
     for root in roots:
         if lo<=root<=hi:
             fig.add_vline(x=root,line_dash="dot",line_color="#8793a5")
@@ -407,18 +411,35 @@ def plot(rows):
         fig.add_vline(x=cmp,line_dash="dash",line_width=2,line_color=cmp_color,
                       annotation_text=f"{cmp_label} ₹{cmp:,.2f}",annotation_position="top",
                       annotation_font_color=cmp_color,annotation_font_size=11)
-    fig.update_layout(legend=dict(orientation="h",x=.5,xanchor="center",y=-.18),hovermode="x unified",dragmode=False,
-                      autosize=True,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)")
-    fig.update_layout(template="plotly_dark" if st.session_state.get("ccs_dark_mode") else "plotly_white",height=520,
-                      margin=dict(l=12,r=12,t=38,b=90),xaxis_title="Stock price at expiry (₹)",yaxis_title="P&L (₹)")
-    fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,range=[lo,hi],nticks=5,automargin=True)
-    fig.update_yaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,automargin=True)
-    fig.update_traces(hovertemplate="Price ₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra></extra>")
+    # The phone plot must occupy the viewport, not surrender a wide left
+    # gutter to currency labels. Inside ticks and equal fixed margins keep
+    # CMP centred on the physical screen in the focused and wide views.
+    fig.update_layout(template="none",height=430,autosize=True,dragmode=False,
+                      paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color=ink,size=11),
+                      margin=dict(l=14,r=14,t=38,b=86,autoexpand=False),
+                      xaxis_title="Stock price at expiry (₹)",
+                      legend=dict(orientation="h",x=.5,xanchor="center",y=-.20,
+                                  font=dict(color=ink,size=10)),
+                      hovermode="closest",hoverdistance=16,
+                      hoverlabel=dict(bgcolor="#202938" if dark else "#ffffff",
+                                      bordercolor=muted,font=dict(color=ink,size=11)))
+    fig.update_xaxes(tickformat=",.2f",hoverformat=",.2f",fixedrange=True,range=[lo,hi],
+                     nticks=4,automargin=False,tickfont=dict(color=ink,size=10),
+                     title_font=dict(color=ink,size=11),showgrid=False,zeroline=False,
+                     showline=True,linecolor=grid,ticks="outside",tickcolor=grid,
+                     ticklabeloverflow="hide past div")
+    fig.update_yaxes(tickformat=".3s",hoverformat=",.2f",fixedrange=True,
+                     ticklabelposition="inside",ticklabeloverflow="hide past domain",
+                     nticks=6,automargin=False,tickfont=dict(color=muted,size=10),
+                     showgrid=True,gridcolor=grid,gridwidth=1,zeroline=False)
+    fig.update_traces(hovertemplate="₹%{x:,.2f}<br>P&L ₹%{y:,.2f}<extra>%{fullData.name}</extra>")
     money=lambda v: "Unlimited" if math.isinf(v) else f"₹{v:,.2f}"
     trade_tiles([("Maximum profit",money(summary["max_profit"])),("Maximum loss",money(summary["max_loss"])),("Breakeven",", ".join(f"₹{x:,.2f}" for x in roots) or "None"),("Expiry",expiry or "Equity only")])
     st.caption(cmp_caption)
     with st.container(key="ccs_position_payoff_chart"):
-        st.plotly_chart(fig,use_container_width=True,key="ccs_position_payoff_plot",
+        st.caption("P&L (₹) · tap a line for exact values")
+        st.plotly_chart(fig,use_container_width=True,theme=None,key="ccs_position_payoff_plot",
                         config={"displayModeBar":False,"responsive":True,"scrollZoom":False,
                                 "doubleClick":False,"showTips":False,"editable":False})
     st.caption("Expiry scenario for selected month plus equity; excludes other expiries, realised P&L, charges and settlement. Verify expired contracts manually.")
