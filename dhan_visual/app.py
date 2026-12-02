@@ -56,6 +56,9 @@ gmail_trade_ui.scan_heartbeat()
 from dhan_visual import current_positions_ui
 current_positions_ui.trade_style()
 current_positions_ui.heartbeat()
+# A local-only watchdog stays mounted across CCS pages after enrollment.
+from dhan_visual.terminal_recovery_ui import terminal_watchdog
+terminal_watchdog()
 
 # Default is a genuine lazy workspace: only the selected page executes.
 # Legacy full-market tabs are available only by explicit opt-in for existing
@@ -158,22 +161,8 @@ else:
         st.markdown(f'<div class="ccs-ios-status"><span class="ccs-ios-dot {state}"></span>'
                     f'{broker} · {status}</div>', unsafe_allow_html=True)
     if page == TERMINAL_PAGE:
-        from streamlit.components.v1 import iframe
-        with st.container(key="ccs_embedded_terminal"):
-            st.subheader("Local Terminal")
-            st.caption("Paste commands in the console below. Your shell stays on this phone.")
-            st.markdown("""<style>
-.stApp .st-key-ccs_embedded_terminal { width:100%; min-width:0; }
-.stApp .st-key-ccs_embedded_terminal iframe {
-    display:block; width:100% !important; max-width:100% !important;
-    height:clamp(260px,calc(100dvh - 235px),800px) !important;
-    border:0; border-radius:10px; background:#101214;
-}
-</style>""", unsafe_allow_html=True)
-            # Keep ttyd's existing authentication and same-origin websocket check.
-            # Only a fixed loopback URL is embedded; no new shell execution endpoint.
-            iframe("http://127.0.0.1:7681", height=540, scrolling=False)
-            st.caption("Keep Termux/ttyd running. If Chrome blocks the embedded login, authenticate once with your existing local terminal and return here. Restarting CCS briefly disconnects this frame.")
+        from dhan_visual.terminal_recovery_ui import render_terminal
+        render_terminal()
     elif page == INSURANCE_PAGE:
         render_insurance()
         current_positions_ui.page_footer("06")
