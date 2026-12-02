@@ -1,5 +1,9 @@
 """Explicitly selected opportunity pages; no remote work at import time."""
 from datetime import datetime
+import json
+import os
+import tempfile
+from .workspace_store import location
 import pandas as pd
 import streamlit as st
 from . import market_session
@@ -24,10 +28,58 @@ def insurance_rows(results,lots):
             for r in ordered]
 
 
-def _ready():
-    if not market_session.is_refresh_open():
+def _ready(force=False):
+    if not force and not market_session.is_refresh_open():
         return None
     return connected_fyers()
+
+
+def _cache_path(kind):
+    return location().parent / ("opportunity-" + kind + ".json")
+
+
+def _read_saved(kind):
+    try:
+        path = _cache_path(kind)
+        if path.stat().st_size > 4_000_000:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("version") != 1 or not isinstance(data.get("rows"), list):
+            return None
+        return data
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _save_saved(kind, data):
+    path = _cache_path(kind)
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(dict(data, version=1), allow_nan=False)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+            tmp = f.name
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError, TypeError):
+        st.warning("Local cache save failed. Previous saved data retained.")
+        return False
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _closed_notice(access):
+    if not market_session.is_refresh_open():
+        st.caption("Market closed · showing last saved data. Force Load requests one test scan.")
+    if not access:
+        st.info("FYERS connection required for new quotes. Saved data remains visible.")
+        st.button("Connect FYERS on Home", key="ccs_opportunity_connect",
+                  on_click=lambda: st.session_state.update(ccs_selective_page="◎ OTM CE Home"))
+
 
 
 def _home_job_busy():
@@ -58,8 +110,8 @@ def _universe(expiry_key):
 
 
 def _render_insurance_results(state):
-    rows=insurance_rows(state["results"],state["lots"])
-    count=len(state["lots"])
+    rows=state["rows"] if "rows" in state else insurance_rows(state["results"],state["lots"])
+    count=state["count"] if "count" in state else len(state["lots"])
     attempted=state["index"]
     st.progress(min(1,attempted/max(1,count)),text=f"{attempted}/{count} stocks checked · {len(rows)} valid ATM puts")
     if state["at"]:
@@ -94,7 +146,7 @@ def _insurance_progress():
     state=st.session_state.get(INSURANCE_STATE)
     if not state:
         return
-    access=_ready()
+    access=_ready(state.get("force",False))
     if st.session_state.get("ccs_selective_page")!=INSURANCE_PAGE:
         return
     if state["running"] and access and state["key"]==(_scope(access,[],state["expiry"]),market_session.session_day()):
@@ -102,7 +154,7 @@ def _insurance_progress():
             if not state["epoch"]:
                 state["epoch"],_=resolve_expiry_timestamp(access,state["expiry"],probe=state["symbols"][0])
             for _ in range(3):
-                if state["index"]>=len(state["symbols"]) or not market_session.is_refresh_open():
+                if state["index"]>=len(state["symbols"]) or (not state.get("force") and not market_session.is_refresh_open()):
                     state["running"]=False
                     break
                 symbol=state["symbols"][state["index"]]
@@ -113,6 +165,11 @@ def _insurance_progress():
                 state["at"]=scan._stamp()
             if state["index"]>=len(state["symbols"]):
                 state["running"]=False
+                if state["results"]:
+                    _save_saved("insurance", dict(rows=insurance_rows(state["results"],state["lots"]),
+                        count=len(state["lots"]),index=state["index"],expiry=state["expiry"],at=state["at"],error=""))
+                else:
+                    state["error"]="No usable ATM put quotes; previous data retained."
         except FyersDataError as exc:
             state["error"]=str(exc)
             state["running"]=False
@@ -130,34 +187,57 @@ def _insurance_progress():
             state["error"]=""
             state["running"]=True
             st.rerun(scope="fragment")
-    _render_insurance_results(state)
+    saved = _read_saved("insurance")
+    if saved and (state["running"] or state["error"] or state["index"]<len(state["symbols"])):
+        st.caption(f'New scan: {state["index"]}/{len(state["symbols"])} checked · showing previous saved results')
+        if state["error"]:
+            st.warning(state["error"])
+        _render_insurance_results(saved)
+    else:
+        _render_insurance_results(state)
 
 
 def render_insurance():
     ui.trade_head("Cheap Insurance","ATM PE premium ÷ stock CMP × 100 · lowest first")
     st.caption("All NSE F&O stocks for the selected month. No CE, R1 or contract-size filter. LTP is indicative, not an executable buy price.")
-    access=_ready()
+    access=connected_fyers()
     saved=st.session_state.get(INSURANCE_STATE)
-    if not access:
-        st.info("Market closed or FYERS disconnected. No new quotes requested.")
+    cached=_read_saved("insurance")
+    opened=market_session.is_refresh_open()
+    _closed_notice(access)
+    force=st.button("Force Load",key="ccs_insurance_force",disabled=not access,use_container_width=True)
+    ongoing=bool(saved and saved.get("running") and saved.get("force"))
+    if not access or not (opened or force or ongoing):
         if saved:
+            saved["running"]=False
+        if cached:
+            _render_insurance_results(cached)
+        elif saved:
             _render_insurance_results(saved)
+        else:
+            st.info("No saved insurance scan yet.")
         return
     if _home_job_busy():
-        if saved:
+        if cached:
+            _render_insurance_results(cached)
+        elif saved:
             _render_insurance_results(saved)
         return
     universe,expiry=_universe("ccs_insurance_expiry")
     if not universe:
+        if cached:
+            _render_insurance_results(cached)
         return
     key=(_scope(access,[],expiry),market_session.session_day())
-    refresh=st.button("Refresh all ATM puts",key="ccs_insurance_refresh",use_container_width=True)
-    if refresh or not saved or saved["key"]!=key:
+    refresh=st.button("Refresh all ATM puts",key="ccs_insurance_refresh",disabled=not opened,use_container_width=True)
+    if force or (opened and (refresh or not saved or saved["key"]!=key)):
         lots={i.entry.symbol:i.entry.lots[expiry] for i in scan._universe_rows(universe,expiry)}
         if not lots:
             st.info("No eligible stock contracts.")
+            if cached:
+                _render_insurance_results(cached)
             return
-        saved=dict(key=key,expiry=expiry,lots=lots,symbols=sorted(lots),index=0,results={},epoch=None,running=True,error="",at="")
+        saved=dict(key=key,expiry=expiry,lots=lots,symbols=sorted(lots),index=0,results={},epoch=None,running=True,error="",at="",force=force)
         st.session_state[INSURANCE_STATE]=saved
     _insurance_progress()
 
@@ -165,33 +245,47 @@ def render_insurance():
 def render_discounted_futures():
     ui.trade_head("Discounted Futures","Most negative futures basis first")
     st.caption("Existing contract limit: below ₹7 lakh. Only negative basis is displayed. (Futures − CMP) ÷ CMP × 100.")
-    access=_ready()
+    access=connected_fyers()
+    opened=market_session.is_refresh_open()
+    _closed_notice(access)
+    force=st.button("Force Load",key="ccs_discount_force",disabled=not access,use_container_width=True)
     state=st.session_state.get(DISCOUNT_STATE)
-    if access and not _home_job_busy():
+    cached=_read_saved("futures")
+    if state is None and cached:
+        state=dict(cached,frame=pd.DataFrame(cached["rows"],columns=cached["columns"]),key=None)
+    if access and (opened or force) and not _home_job_busy():
         universe,expiry=_universe("ccs_discount_expiry")
         if universe:
             key=(_scope(access,[],expiry),market_session.session_day())
-            refresh=st.button("Refresh discounted futures",key="ccs_discount_refresh",use_container_width=True)
-            if refresh or not state or state["key"]!=key:
-                state=dict(key=key,expiry=expiry,frame=None,error="",at="")
+            refresh=st.button("Refresh discounted futures",key="ccs_discount_refresh",disabled=not opened,use_container_width=True)
+            if force or (opened and (refresh or not state or state["key"]!=key)):
                 try:
                     with st.spinner("Loading cash and eligible futures quotes…"):
                         frame,total,cash=scan.load_futures_discount(access,universe,expiry)
                     basis=pd.to_numeric(frame["Futures vs CMP (%)"],errors="coerce")
-                    state.update(frame=frame.loc[basis<0].reset_index(drop=True),total=total,cash=cash,at=scan._stamp())
+                    if not total or cash!=total or (len(frame) and not basis.notna().all()):
+                        raise FyersDataError("Incomplete cash or futures quotes; previous data retained.")
+                    frame=frame.loc[basis<0].reset_index(drop=True)
+                    candidate=dict(key=key,expiry=expiry,frame=frame,error="",at=scan._stamp(),total=total,cash=cash)
+                    _save_saved("futures",dict(expiry=expiry,at=candidate["at"],total=total,cash=cash,
+                        error="",rows=json.loads(frame.to_json(orient="records")),columns=list(frame.columns)))
+                    state=candidate
+                    st.session_state[DISCOUNT_STATE]=state
                 except FyersDataError as exc:
-                    state["error"]=str(exc)
+                    st.warning(str(exc)+" · Previous data retained.")
+                    if state:
+                        state["key"]=key
+                        st.session_state[DISCOUNT_STATE]=state
                 except Exception:
-                    state["error"]="Futures request stopped."
-                st.session_state[DISCOUNT_STATE]=state
-    elif not access:
-        st.info("Market closed or FYERS disconnected. No new quotes requested.")
-    if not state:
+                    st.warning("Futures request stopped. Previous data retained.")
+                    if state:
+                        state["key"]=key
+                        st.session_state[DISCOUNT_STATE]=state
+    if not state or state.get("frame") is None:
+        st.info("No saved discounted futures scan yet.")
         return
     if state["error"]:
         st.warning(state["error"]+" · Refresh manually to retry.")
-    if state["frame"] is None:
-        return
     frame=state["frame"]
     st.caption(f"{state['expiry']} · {len(frame)} discounted contracts · {state['at']} · CMP available {state['cash']}/{state['total']} stocks")
     if frame.empty:
