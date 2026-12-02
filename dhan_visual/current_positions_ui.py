@@ -1,6 +1,9 @@
 """Current Positions screen and local advisory notification delivery."""
 import time
 import math
+import json
+import os
+import tempfile
 from html import escape
 import sqlite3
 from datetime import datetime, time as clock_time, timedelta, date
@@ -312,6 +315,23 @@ def payoff_quote(symbol, *, force=False):
         stamp=quote_time(item[1]) if item else None
         return (datetime.now(IST)-stamp).total_seconds() if stamp else float("inf")
 
+    # The selected stock may not be in the Home shortlist. Restore its own
+    # timestamped quote from a local, non-secret cache before any network call.
+    from .workspace_store import location
+    cache_dir=location().parent/"payoff-quotes"
+    cache_path=cache_dir/(symbol+".json") if symbol and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&._-" for c in symbol) and symbol not in (".","..") else None
+    if not record and cache_path is not None:
+        try:
+            raw=json.loads(cache_path.read_text(encoding="utf-8"))
+            price=float(raw["price"])
+            stamp=quote_time(raw["timestamp"])
+            source=raw["source"]
+            if math.isfinite(price) and price>0 and stamp and stamp<=now and isinstance(source,str):
+                record=(price,raw["timestamp"],source)
+                cached[symbol]=record
+                st.session_state[PAYOFF_QUOTES]=cached
+        except (OSError,ValueError,TypeError,KeyError,OverflowError):
+            pass
     if not record:
         from .workspace_ui import load_workspace
         saved=(load_workspace() or {}).get("snapshot") or {}
@@ -359,6 +379,25 @@ def payoff_quote(symbol, *, force=False):
         if record:
             cached[symbol]=record
             st.session_state[PAYOFF_QUOTES]=cached
+            if cache_path is not None:
+                tmp=None
+                try:
+                    cache_dir.mkdir(parents=True,exist_ok=True)
+                    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=cache_dir,delete=False) as f:
+                        tmp=f.name
+                        json.dump(dict(price=record[0],timestamp=record[1],source=record[2]),f,allow_nan=False)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp,cache_path)
+                    tmp=None
+                except (OSError,ValueError,TypeError):
+                    pass
+                finally:
+                    if tmp:
+                        try:
+                            os.unlink(tmp)
+                        except OSError:
+                            pass
 
     if not record:
         return None,"CMP unavailable"
@@ -565,6 +604,8 @@ def plot(rows):
     mtm_stale=not market_session.is_refresh_open() or (market_snapshot is not None and (now-market_snapshot["stamp"]).total_seconds()>180) or (not expiry and not cmp_caption.startswith("CMP "))
     def metric(label,value,color=None):
         size=" ccs-payoff-long" if len(str(value))>13 else ""
+        if len(str(value))>19:
+            size+=" ccs-payoff-extra-long"
         tone=f' style="color:{color}!important"' if color else ""
         return f'<div class="ccs-payoff-cell"><small>{escape(label)}</small><b class="ccs-payoff-value{size}"{tone}>{escape(str(value))}</b></div>'
     def pnl_color(value):
@@ -870,6 +911,10 @@ def trade_style():
 .ccs-payoff-cell small{display:block;font-size:clamp(9px,2.7vw,12px);font-weight:600;line-height:1.25;color:var(--pos-secondary)!important;min-height:1.25em;overflow-wrap:normal}
 .ccs-payoff-value{display:block;white-space:nowrap;font-size:clamp(12px,4vw,20px);font-variant-numeric:tabular-nums;letter-spacing:-.035em;line-height:1.25;margin-top:4px;font-weight:750;color:var(--pos-ink)}
 .ccs-payoff-value.ccs-payoff-long{font-size:clamp(10px,3vw,16px)}
+.ccs-payoff-value.ccs-payoff-extra-long{font-size:clamp(8px,2.4vw,13px);letter-spacing:-.045em}
+.ccs-payoff-cell small{min-height:2.5em;display:flex;align-items:center}
+@media(min-width:400px){.ccs-payoff-cell small{min-height:1.25em}}
+@media(max-width:360px){.ccs-payoff-cell{padding:7px 6px}.ccs-payoff-value{font-size:clamp(11px,3.8vw,15px)}.ccs-payoff-value.ccs-payoff-long{font-size:10px}.ccs-payoff-value.ccs-payoff-extra-long{font-size:8px}}
 .st-key-ccs_payoff_selectors [data-testid="stHorizontalBlock"],.st-key-ccs_payoff_controls [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:6px!important}
 .st-key-ccs_payoff_controls [data-testid="stHorizontalBlock"]{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr)}
 :is(.st-key-ccs_payoff_selectors,.st-key-ccs_payoff_controls) [data-testid="stColumn"]{width:100%!important;min-width:0!important}
