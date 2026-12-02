@@ -118,6 +118,15 @@ else:
     primary_pages = ["◎ OTM CE Home", "⌕ Market Screener", "◇ Strategy Builder", "▥ Manage Trade", "⚙ Settings"]
     from dhan_visual.opportunity_tabs import INSURANCE_PAGE,FUTURES_PAGE,render_insurance,render_discounted_futures
     pages = primary_pages+[INSURANCE_PAGE,FUTURES_PAGE]
+    def navigate(target):
+        if target == current_positions_ui.PAGE and st.session_state.get("ccs_selective_page") != target:
+            st.session_state[current_positions_ui.VIEW] = "Payoff"
+        st.session_state["ccs_selective_page"] = target
+
+    def desktop_page_changed():
+        if st.session_state.get("ccs_selective_page") == current_positions_ui.PAGE:
+            st.session_state[current_positions_ui.VIEW] = "Payoff"
+
     if phone:
         # Authoritative page state is independent of native button widget keys.
         if st.session_state.get("ccs_selective_page") not in pages:
@@ -125,7 +134,8 @@ else:
         page = st.session_state["ccs_selective_page"]
     else:
         page = st.radio("Workspace", pages, horizontal=True,
-                        key="ccs_selective_page", label_visibility="collapsed")
+                        key="ccs_selective_page", label_visibility="collapsed",
+                        on_change=desktop_page_changed)
     if phone:
         broker = active_broker()
         if st.session_state.get(PENDING_KEY):
@@ -146,11 +156,6 @@ else:
             state = "pending"
         st.markdown(f'<div class="ccs-ios-status"><span class="ccs-ios-dot {state}"></span>'
                     f'{broker} · {status}</div>', unsafe_allow_html=True)
-    if phone:
-        with st.container(key="ccs_opportunity_nav"):
-            left,right=st.columns(2)
-            left.button("Cheap Insurance",key="ccs_nav_insurance",type="primary" if page==INSURANCE_PAGE else "secondary",use_container_width=True,on_click=lambda:st.session_state.update(ccs_selective_page=INSURANCE_PAGE))
-            right.button("Discounted Futures",key="ccs_nav_discount",type="primary" if page==FUTURES_PAGE else "secondary",use_container_width=True,on_click=lambda:st.session_state.update(ccs_selective_page=FUTURES_PAGE))
     if page == INSURANCE_PAGE:
         render_insurance()
         current_positions_ui.page_footer("06")
@@ -184,8 +189,13 @@ else:
 if manage is not None:
     with manage:
         current_positions_ui.trade_head("Trade workspace","Position management and strategy planning · read-only broker access")
+        def positions_section_changed():
+            if st.session_state.get("ccs_positions_section") == "Current positions":
+                st.session_state[current_positions_ui.VIEW] = "Payoff"
+
         section = st.radio("Manage Trade", ["Strategy planning", "Current positions"], horizontal=True,
-                           key="ccs_positions_section", label_visibility="collapsed")
+                           key="ccs_positions_section", label_visibility="collapsed",
+                           on_change=positions_section_changed)
         if section == "Current positions":
             current_positions_ui.render()
             manage = None
@@ -381,13 +391,18 @@ if manage is not None:
 # Render after the selected content; CSS anchors only this named container.
 if phone and not legacy:
     with st.container(key="ccs_ios_dock"):
-        dock = st.columns(5, gap="small")
-        for i, (target, label, icon) in enumerate(zip(
-            primary_pages, ("Home", "Screener", "Strategy", "Trades", "Settings"),
-            (":material/home:", ":material/search:", ":material/show_chart:",
-             ":material/work_outline:", ":material/settings:"),
-        )):
+        dock_pages = [
+            (primary_pages[0], "Home", ":material/home:", "OTM CE Home"),
+            (primary_pages[1], "Screener", ":material/search:", "Market Screener"),
+            (primary_pages[2], "Strategy", ":material/show_chart:", "Strategy Builder"),
+            (primary_pages[3], "Trades", ":material/work_outline:", "Manage Trade"),
+            (INSURANCE_PAGE, "Insurance", ":material/shield:", "Cheap Insurance"),
+            (FUTURES_PAGE, "Futures", ":material/trending_down:", "Discounted Futures"),
+            (primary_pages[4], "Settings", ":material/settings:", "Settings"),
+        ]
+        dock = st.columns(len(dock_pages), gap="small")
+        for i, (target, label, icon, full_label) in enumerate(dock_pages):
             dock[i].button(label, icon=icon, key=f"ccs_ios_nav_{i}",
                            type="primary" if page == target else "secondary",
-                           use_container_width=True,
-                           on_click=lambda p=target: st.session_state.update(ccs_selective_page=p))
+                           use_container_width=True, help=full_label,
+                           on_click=navigate, args=(target,))
