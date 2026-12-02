@@ -127,7 +127,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button { background:var(--atm-bg) !important; color:var(--blue) !important; }
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button p { color:var(--blue) !important; }
 .st-key-ccs_ios_dock { position:fixed !important; z-index:1000; bottom:0; left:0; right:0; padding:8px 4px max(12px,env(safe-area-inset-bottom)); background:var(--surface); border-top:1px solid var(--border); }
-.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(7,minmax(0,1fr)); gap:0 !important; }
+.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(8,minmax(0,1fr)); gap:0 !important; }
 .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width:0 !important; width:100% !important; }
 .st-key-ccs_ios_dock button { min-height:52px !important; padding:4px 0 !important; border:0 !important; border-radius:9px !important; background:transparent !important; color:var(--muted) !important; }
 .st-key-ccs_ios_dock button[kind="primary"] { background:var(--tint) !important; color:var(--text) !important; }
@@ -358,7 +358,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
    padding:6px 5px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
  }
  .block-container .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
-   display:grid !important; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px !important;
+   display:grid !important; grid-template-columns:repeat(8,minmax(0,1fr)); gap:2px !important;
  }
  .block-container .st-key-ccs_ios_dock button {
    width:100% !important; height:auto !important; min-height:52px !important;
@@ -548,13 +548,14 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 }
 .stApp .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
   display:grid !important;
-  grid-template-columns:repeat(7,minmax(0,1fr)) !important;
+  grid-template-columns:repeat(8,minmax(0,1fr)) !important;
   gap:2px !important;
 }
-.stApp .st-key-ccs_ios_dock :is([data-testid="stColumn"],[data-testid="stButton"],[data-testid="stElementContainer"]) {
+.stApp .st-key-ccs_ios_dock :is([data-testid="stColumn"],[data-testid="stButton"],[data-testid="stLinkButton"],[data-testid="stElementContainer"]) {
   width:100% !important; min-width:0 !important; max-width:100% !important;
 }
-.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button {
+.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button,
+.stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a {
   box-sizing:border-box !important; display:flex !important;
   flex-direction:column !important; flex-wrap:nowrap !important;
   align-items:center !important; justify-content:center !important;
@@ -568,28 +569,37 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 .stApp .st-key-ccs_ios_dock [data-testid="stButton"] button[kind="primary"] {
   background:var(--tint) !important; color:var(--text) !important;
 }
-.stApp .st-key-ccs_ios_dock button :is(div,span):has([data-testid="stIconMaterial"]):has(p),
-.stApp .st-key-ccs_ios_dock button :is(div,span):has(svg):has(p) {
+.stApp .st-key-ccs_ios_dock :is(button,a) :is(div,span):has([data-testid="stIconMaterial"]):has(p),
+.stApp .st-key-ccs_ios_dock :is(button,a) :is(div,span):has(svg):has(p) {
   display:flex !important; flex-direction:column !important; flex-wrap:nowrap !important;
   align-items:center !important; justify-content:center !important;
   width:100% !important; min-width:0 !important; gap:4px !important;
 }
-.stApp .st-key-ccs_ios_dock button [data-testid="stIconMaterial"] {
+.stApp .st-key-ccs_ios_dock :is(button,a) [data-testid="stIconMaterial"] {
   display:block !important; flex:0 0 auto !important; width:22px !important;
   height:22px !important; font-size:22px !important; line-height:22px !important;
   margin:0 auto !important; text-align:center !important;
 }
-.stApp .st-key-ccs_ios_dock button :is([data-testid="stMarkdownContainer"],[data-testid="stMarkdownContainer"] > div) {
+.stApp .st-key-ccs_ios_dock :is(button,a) :is([data-testid="stMarkdownContainer"],[data-testid="stMarkdownContainer"] > div) {
   display:block !important; flex:0 0 auto !important; width:100% !important;
   min-width:0 !important; max-width:100% !important; margin:0 !important;
   text-align:center !important;
 }
-.stApp .st-key-ccs_ios_dock button p {
+.stApp .st-key-ccs_ios_dock :is(button,a) p {
   display:block !important; width:100% !important; min-width:0 !important;
-  font-size:clamp(8px,2.7vw,11px) !important; line-height:1.1 !important;
+  font-size:clamp(8px,2.45vw,10px) !important; line-height:1.1 !important;
   font-weight:550 !important; margin:0 !important; padding:0 !important;
   white-space:nowrap !important; overflow-wrap:normal !important;
   word-break:normal !important; text-align:center !important;
+  color:inherit !important;
+}
+
+.stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a {
+  color:var(--muted) !important;
+  -webkit-text-fill-color:currentColor !important;
+  text-decoration:none !important;
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a :is(p,span) {
   color:inherit !important;
 }
 
