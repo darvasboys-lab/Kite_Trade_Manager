@@ -324,7 +324,10 @@ def render_stock_strategy():
     chart.update_layout(height=390,margin=dict(l=10,r=10,t=12,b=10),
                         template="plotly_dark" if st.session_state.get("ccs_dark_mode",True) else "plotly_white",
                         xaxis_title="Underlying price at expiry (₹)",yaxis_title="Hypothetical P&L (₹)",hovermode="x unified")
-    chart.update_xaxes(tickformat=",.2f",hoverformat=",.2f")
-    chart.update_yaxes(tickformat=",.2f",hoverformat=",.2f")
+    axis_ink = "#f8fafc" if st.session_state.get("ccs_dark_mode",True) else "#111827"
+    axis_style = dict(showline=True,linecolor=axis_ink,linewidth=2,tickcolor=axis_ink,
+                      tickwidth=2,tickfont=dict(color=axis_ink,size=12),title_font=dict(color=axis_ink,size=13))
+    chart.update_xaxes(tickformat=",.2f",hoverformat=",.2f",**axis_style)
+    chart.update_yaxes(tickformat=",.2f",hoverformat=",.2f",**axis_style)
     st.plotly_chart(chart,use_container_width=True)
     st.caption("Expiry intrinsic payoff only. Includes user-entered estimated charges; excludes unentered fees, taxes, margin, early exits and time value. Unlimited loss is not bounded by the chart range.")
