@@ -542,7 +542,7 @@ def render_home_fyers_unlock():
     """Daily mobile authorization stays on Home; Settings is only for setup."""
     import sys
     from .mobile_fyers_vault import MobileVault, VaultError, exists
-    from .fyers_ui import _local_callback_allowed
+    from .fyers_ui import _local_callback_allowed, reset_fyers_login_attempt
     from .fyers_readonly import (authorization_url, exchange_code, new_state,
                                 parse_authorization_return)
     from . import fyers_local_oauth as oauth
@@ -564,16 +564,12 @@ def render_home_fyers_unlock():
         state["fno_fyers_select_on_next_run"] = True
         state["_fyers_session_note"] = note
         state.pop("ccs_home_fyers_unlock", None)
-        state.pop("ccs_home_manual_state", None)
-        oauth.cancel(state.pop("_fyers_local_state", None))
-        oauth.cancel(state.pop("ccs_home_copy_state", None))
+        reset_fyers_login_attempt(state)
         st.rerun()
 
     if st.button("Cancel", key="ccs_home_fyers_cancel"):
         state.pop("ccs_home_fyers_unlock", None)
-        state.pop("ccs_home_manual_state", None)
-        oauth.cancel(state.pop("_fyers_local_state", None))
-        oauth.cancel(state.pop("ccs_home_copy_state", None))
+        reset_fyers_login_attempt(state)
         st.rerun()
 
     vault = state.get("_fyers_mobile_vault")
@@ -609,6 +605,13 @@ def render_home_fyers_unlock():
         finish(access, "Unexpired token restored from encrypted mobile vault.")
     credentials = vault.credentials()
     local = _local_callback_allowed()
+    if state.get("ccs_home_login_error"):
+        st.error(state["ccs_home_login_error"])
+        st.caption("Paste the correct URL from this login, or start fresh below.")
+    if st.button("Restart authorization · fresh login", key="ccs_home_fyers_restart",
+                 use_container_width=True):
+        reset_fyers_login_attempt(state)
+        st.rerun()
     if local:
         try:
             pending, url = oauth.prepare(credentials, vault, state.get("_fyers_local_state"))
@@ -662,8 +665,9 @@ def render_home_fyers_unlock():
             except (VaultError, FyersDataError):
                 note = "FYERS verified for this session; secure storage unavailable."
             finish(access, note)
-        except FyersDataError as exc:
-            st.error(str(exc))
+        except (FyersDataError, VaultError) as exc:
+            state["ccs_home_login_error"] = str(exc)
+            st.rerun()
 
 
 def render_ios_disconnected_home():
