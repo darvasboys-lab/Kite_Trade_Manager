@@ -61,6 +61,16 @@ def prepare_saved_login(state, credentials):
     state["_fyers_oauth_state"] = new_state()
 
 
+def reset_fyers_login_attempt(state):
+    """Cancel only this session's unfinished requests; preserve credentials and access."""
+    for key in ("_fyers_local_state", "ccs_home_copy_state"):
+        local_oauth.cancel(state.pop(key, None))
+    for key in ("ccs_home_manual_state", "_fyers_oauth_state", "_fyers_pending_app",
+                "_fyers_pending_secret", "fyers_redirect_return", "ccs_home_login_error",
+                "_fyers_callback_error"):
+        state.pop(key, None)
+
+
 def _local_callback_allowed():
     # Never allow a pending credential handoff on a publicly bound server.
     try:
@@ -77,6 +87,9 @@ def render_fyers_quick_authorize(credentials, vault=None):
     st.caption("One-time FYERS dashboard setup: set your non-trading app redirect URL to "
                + local_oauth.CALLBACK + " if FYERS accepts this local address. "
                "After signing in, CCS captures the authorization code and verifies the token automatically.")
+    if st.button("Start fresh FYERS login", key="fyers_quick_restart", use_container_width=True):
+        reset_fyers_login_attempt(st.session_state)
+        st.rerun()
     try:
         state, url = local_oauth.prepare(credentials, vault, st.session_state.get("_fyers_local_state"))
         st.session_state["_fyers_local_state"] = state
@@ -86,8 +99,26 @@ def render_fyers_quick_authorize(credentials, vault=None):
         st.warning(str(exc))
 
 
+def _render_fyers_return_recovery(message):
+    st.session_state["_fyers_callback_error"] = message
+    st.error(message)
+    st.caption("Start a fresh login in CCS. Your saved credentials are unchanged.")
+    if st.button("Return to CCS / log in again", key="fyers_callback_retry",
+                 type="primary", use_container_width=True):
+        reset_fyers_login_attempt(st.session_state)
+        st.session_state["ccs_home_fyers_unlock"] = True
+        st.session_state["ccs_selective_page"] = "◎ OTM CE Home" if sys.platform != "win32" else "⚙ Settings"
+        st.rerun()
+
+
 def handle_fyers_local_return():
     if "auth_code" not in st.query_params and "state" not in st.query_params:
+        error = st.session_state.get("_fyers_callback_error")
+        if error:
+            if connected_fyers():
+                st.session_state.pop("_fyers_callback_error", None)
+            else:
+                _render_fyers_return_recovery(error)
         return
     states = st.query_params.get_all("state")
     codes = st.query_params.get_all("auth_code")
@@ -96,8 +127,8 @@ def handle_fyers_local_return():
         copy_url = local_oauth.copy_return_url(states, codes, allow=allow)
     except FyersDataError as exc:
         st.query_params.clear()
-        st.error(str(exc))
-        st.stop()
+        _render_fyers_return_recovery(str(exc))
+        return
     if copy_url:
         # Local-only handoff. Never send an authorization code to third-party scripts.
         from html import escape
@@ -119,6 +150,10 @@ document.getElementById('copy').addEventListener('click',async()=>{
  status.textContent=ok?'Copied. Paste into the CCS Home authorization bar.':'URL selected. Use your phone’s Copy action.';
 });
 </script></div>""", height=220)
+        if st.button("Return to CCS", key="fyers_copy_return_home", use_container_width=True):
+            st.query_params.clear()
+            st.session_state["ccs_selective_page"] = "◎ OTM CE Home"
+            st.rerun()
         st.stop()
     st.query_params.clear()
     try:
@@ -137,7 +172,7 @@ document.getElementById('copy').addEventListener('click',async()=>{
             st.session_state["_fyers_session_note"] = "FYERS verified for this session; secure storage unavailable."
         st.success(st.session_state["_fyers_session_note"])
     except (FyersDataError, VaultError) as exc:
-        st.warning(str(exc))
+        _render_fyers_return_recovery(str(exc))
 
 
 def render_fyers_settings():
@@ -295,9 +330,10 @@ def render_fyers_settings():
             url=login_url,
             use_container_width=True,
         )
-        if vault and st.button("Restart authorization", key="fyers_mobile_restart_oauth"):
-            prepare_saved_login(st.session_state, vault.credentials())
-            st.session_state.pop("fyers_redirect_return", None)
+        if st.button("Restart authorization", key="fyers_mobile_restart_oauth", use_container_width=True):
+            credentials = (pending_app, st.session_state["_fyers_pending_secret"])
+            reset_fyers_login_attempt(st.session_state)
+            prepare_saved_login(st.session_state, credentials)
             st.rerun()
         with st.expander("Login button not opening? Copy the login link", expanded=not windows):
             st.caption("Use the copy icon, open a new Chrome tab, paste the link and sign in. Keep this CCS tab open.")
@@ -342,6 +378,7 @@ def render_fyers_settings():
                 st.rerun()
             except FyersDataError as exc:
                 st.error(str(exc))
+                st.caption("Use Restart authorization above for a new login URL.")
     access = connected_fyers()
     if access:
         st.success(
