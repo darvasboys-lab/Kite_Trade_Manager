@@ -35,3 +35,15 @@ def click_autofit(state) -> None:
 
 def autofit_enabled(state) -> bool:
     return bool(state.get("ccs_autofit_all", False))
+
+
+def financial_column_config(frame, config=None):
+    """Display-only defaults for unconfigured floating-point columns."""
+    import pandas as pd
+    import streamlit as st
+    result=dict(config or {})
+    for name,dtype in frame.dtypes.items():
+        if name not in result and pd.api.types.is_float_dtype(dtype):
+            fmt="%d" if name in ("Lot size","Quantity","qty") else "%.2f"
+            result[name]=st.column_config.NumberColumn(str(name),format=fmt)
+    return result

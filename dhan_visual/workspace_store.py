@@ -87,7 +87,7 @@ def validate(raw):
         if not isinstance(stamp,str) or len(stamp)>80:
             raise ValueError("Invalid snapshot date.")
         datetime.fromisoformat(stamp)
-        columns={"Stock","CMP (₹)","Lot size","Contract size (₹)","5%+ OTM CE (%)","ATM Straddle Total (₹)","Straddle (%)","> R1","CE strike","CE premium (₹)","ATM strike","ATM CE premium (₹)","ATM PE premium (₹)","EMA 200","EMA 50","EMA 20","EMA 10","Monthly R1"}
+        columns={"Stock","quote_at","CMP (₹)","Lot size","Contract size (₹)","5%+ OTM CE (%)","ATM Straddle Total (₹)","Straddle (%)","> R1","CE strike","CE premium (₹)","ATM strike","ATM CE premium (₹)","ATM PE premium (₹)","EMA 200","EMA 50","EMA 20","EMA 10","Monthly R1"}
         rows=[]
         for row in snap["rows"]:
             if not isinstance(row,dict) or not isinstance(row.get("Stock"),str) or not SYMBOL.fullmatch(row["Stock"]):
@@ -97,6 +97,10 @@ def validate(raw):
                 if k not in columns:
                     continue
                 if k=="Stock":
+                    clean[k]=v
+                elif k=="quote_at":
+                    if not isinstance(v,str) or len(v)>80 or datetime.fromisoformat(v).tzinfo is None:
+                        raise ValueError("Invalid quote timestamp.")
                     clean[k]=v
                 elif k=="> R1":
                     if v not in ("✅ Yes","No","—"):
@@ -108,6 +112,13 @@ def validate(raw):
                     raise ValueError("Invalid cached quote.")
             rows.append(clean)
         out["snapshot"]=dict(saved_at=stamp,filters=filters(snap["filters"]),rows=rows)
+        if "full_scan_at" in snap:
+            full = snap["full_scan_at"]
+            if not isinstance(full,str) or len(full)>80 or datetime.fromisoformat(full).tzinfo is None:
+                raise ValueError("Invalid full-scan timestamp.")
+            out["snapshot"]["full_scan_at"] = full
+        if snap.get("refresh_kind") in ("full","top"):
+            out["snapshot"]["refresh_kind"] = snap["refresh_kind"]
         if snap.get("complete") is True:
             out["snapshot"]["complete"] = True
     return out

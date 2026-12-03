@@ -1754,11 +1754,11 @@ def render_screener():
                 "Contract value (₹L)",
             ]]
             config["Contract value (₹L)"] = st.column_config.NumberColumn(
-                "Price × Lot (₹L)", format="₹%.1fL"
+                "Price × Lot (₹L)", format="₹%.2fL"
             )
         else:
             config["Contract value (₹)"] = st.column_config.NumberColumn(
-                "Price × Lot (₹)", format="₹%.0f"
+                "Price × Lot (₹)", format="₹%.2f"
             )
         # Keep source/quote time in CSV and expandable notes, not the wide table.
         # Company remains available for existing name-search matching,

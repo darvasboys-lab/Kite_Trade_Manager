@@ -6,12 +6,18 @@ DARK = {
     "border": "#353538", "text": "#f5f5f7", "muted": "#aaaab1",
     "accent": "#e5e5ea", "tint": "#30333b", "blue": "#90bbf2",
     "settings-muted": "#b8b8bf", "atm-bg": "#232d3b", "green": "#51bc8b", "red": "#ff777b",
+    "positions-bg":"#19372d", "positions-border":"#3d705b", "positions-ink":"#c9f4df",
+    "op-neutral-bg":"#28282c", "op-neutral-border":"#414147", "op-neutral-ink":"#e8e8ed",
+    "op-ce-bg":"#19372d", "op-ce-border":"#325d49", "op-ce-ink":"#a2e9c5",
 }
 LIGHT = {
     "page": "#f2f2f7", "surface": "#ffffff", "surface2": "#f2f2f7",
     "border": "#e5e5ea", "text": "#1c1c1e", "muted": "#777780",
     "accent": "#414854", "tint": "#e5e7ed", "blue": "#3769a6",
     "settings-muted": "#62626a", "atm-bg": "#edf2f8", "green": "#27835c", "red": "#d45656",
+    "positions-bg":"#e8f3ed", "positions-border":"#accdbb", "positions-ink":"#164b36",
+    "op-neutral-bg":"#f2f3f5", "op-neutral-border":"#dfe2e6", "op-neutral-ink":"#343941",
+    "op-ce-bg":"#eaf5ee", "op-ce-border":"#c7e0d0", "op-ce-ink":"#176342",
 }
 
 CSS = """
@@ -127,7 +133,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button { background:var(--atm-bg) !important; color:var(--blue) !important; }
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button p { color:var(--blue) !important; }
 .st-key-ccs_ios_dock { position:fixed !important; z-index:1000; bottom:0; left:0; right:0; padding:8px 4px max(12px,env(safe-area-inset-bottom)); background:var(--surface); border-top:1px solid var(--border); }
-.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(5,minmax(0,1fr)); gap:0 !important; }
+.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(6,minmax(0,1fr)); gap:0 !important; }
 .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width:0 !important; width:100% !important; }
 .st-key-ccs_ios_dock button { min-height:52px !important; padding:4px 0 !important; border:0 !important; border-radius:9px !important; background:transparent !important; color:var(--muted) !important; }
 .st-key-ccs_ios_dock button[kind="primary"] { background:var(--tint) !important; color:var(--text) !important; }
@@ -358,7 +364,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
    padding:6px 5px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
  }
  .block-container .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
-   display:grid !important; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px !important;
+   display:grid !important; grid-template-columns:repeat(6,minmax(0,1fr)); gap:2px !important;
  }
  .block-container .st-key-ccs_ios_dock button {
    width:100% !important; height:auto !important; min-height:52px !important;
@@ -369,8 +375,8 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
    flex-direction:column !important; align-items:center !important; gap:3px !important;
  }
  .block-container .st-key-ccs_ios_dock button p {
-   font-size:clamp(9px,2.6vw,11px) !important; line-height:1.2 !important;
-   white-space:normal !important; text-align:center;
+   font-size:clamp(8px,2.2vw,10px) !important; line-height:1.2 !important;
+   white-space:normal !important; overflow-wrap:anywhere !important; text-align:center;
  }
  .block-container .st-key-ccs_ios_dock button [data-testid="stIconMaterial"] { font-size:21px !important; }
 }
@@ -514,11 +520,160 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
   .st-key-ccs_mobile_results .stMarkdown h3 { margin-bottom:4px !important; }
 }
 
+/* Pair native widget surfaces and foregrounds, including browser dark-mode defaults. */
+.stApp :is([data-testid="stTextInput"],[data-testid="stTextArea"],[data-testid="stNumberInput"])
+ :is([data-baseweb="input"],[data-baseweb="base-input"],[data-baseweb="textarea"],input,textarea) {
+  background:var(--surface2) !important; color:var(--text) !important;
+  -webkit-text-fill-color:var(--text) !important; border-color:var(--border) !important;
+}
+.stApp :is(input,textarea)::placeholder { -webkit-text-fill-color:var(--settings-muted) !important; }
+.stApp :is([data-testid="stExpander"],[data-testid="stPopoverBody"],[data-testid="stDialog"])
+ :is(details,summary) { background:var(--surface) !important; color:var(--text) !important; }
+.stApp .ccs-card-disclosure > summary,.stApp .ccs-card-detail-body {
+  background:var(--surface) !important; color:var(--text) !important;
+}
+.stApp [data-testid="stCode"] :is(pre,code) { background:var(--surface2) !important; color:var(--text) !important; }
+.stApp [data-testid="stCode"] button { background:var(--surface2) !important; color:var(--text) !important; }
+.stApp .st-key-ccs_ios_connect [data-testid="stLinkButton"] a {
+  min-height:52px; color:var(--text) !important; background:var(--surface2) !important;
+}
+.stApp .st-key-ccs_ios_connect [data-testid="stFormSubmitButton"] button {
+  min-height:52px; color:#fff !important; background:#174f3d !important;
+}
+.stApp .st-key-ccs_ios_connect [data-testid="stFormSubmitButton"] button p {
+  color:#fff !important;
+}
+
+/* Final dock-specific contract: Streamlit versions may nest icon + text in
+   different flex wrappers. Stack both the button and every such wrapper.
+   This is intentionally after the shared mobile/button/theme rules. */
+.stApp .st-key-ccs_ios_dock {
+  padding:6px 4px calc(7px + env(safe-area-inset-bottom, 0px)) !important;
+  background:var(--surface) !important;
+  box-shadow:0 -3px 14px rgba(0,0,0,.05);
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
+  display:grid !important;
+  grid-template-columns:repeat(6,minmax(0,1fr)) !important;
+  gap:2px !important;
+}
+.stApp .st-key-ccs_ios_dock :is([data-testid="stColumn"],[data-testid="stButton"],[data-testid="stLinkButton"],[data-testid="stElementContainer"]) {
+  width:100% !important; min-width:0 !important; max-width:100% !important;
+}
+/* Bold numeric and title labels without requiring Plotly 6 font-weight support. */
+.stApp [data-testid="stPlotlyChart"] :is(.xtick,.ytick) text,
+.stApp [data-testid="stPlotlyChart"] :is(.xtitle,.ytitle) {
+  font-weight:700 !important;
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button,
+.stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a {
+  box-sizing:border-box !important; display:flex !important;
+  flex-direction:column !important; flex-wrap:nowrap !important;
+  align-items:center !important; justify-content:center !important;
+  width:100% !important; min-width:0 !important; max-width:100% !important;
+  height:58px !important; min-height:58px !important;
+  padding:4px 0 !important; gap:4px !important; margin:0 !important;
+  border:0 !important; border-radius:10px !important;
+  background:transparent !important; color:var(--muted) !important;
+  white-space:nowrap !important; overflow-wrap:normal !important;
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stButton"] button[kind="primary"] {
+  background:var(--tint) !important; color:var(--text) !important;
+}
+.stApp .st-key-ccs_ios_dock :is(button,a) :is(div,span):has([data-testid="stIconMaterial"]):has(p),
+.stApp .st-key-ccs_ios_dock :is(button,a) :is(div,span):has(svg):has(p) {
+  display:flex !important; flex-direction:column !important; flex-wrap:nowrap !important;
+  align-items:center !important; justify-content:center !important;
+  width:100% !important; min-width:0 !important; gap:4px !important;
+}
+.stApp .st-key-ccs_ios_dock :is(button,a) [data-testid="stIconMaterial"] {
+  display:block !important; flex:0 0 auto !important; width:22px !important;
+  height:22px !important; font-size:22px !important; line-height:22px !important;
+  margin:0 auto !important; text-align:center !important;
+}
+.stApp .st-key-ccs_ios_dock :is(button,a) :is([data-testid="stMarkdownContainer"],[data-testid="stMarkdownContainer"] > div) {
+  display:block !important; flex:0 0 auto !important; width:100% !important;
+  min-width:0 !important; max-width:100% !important; margin:0 !important;
+  text-align:center !important;
+}
+.stApp .st-key-ccs_ios_dock :is(button,a) p {
+  display:block !important; width:100% !important; min-width:0 !important;
+  font-size:clamp(9px,2.65vw,12px) !important; line-height:1.15 !important;
+  font-weight:550 !important; margin:0 !important; padding:0 !important;
+  white-space:nowrap !important; overflow-wrap:normal !important;
+  word-break:normal !important; text-align:center !important;
+  color:inherit !important;
+}
+/* At very narrow widths only the longest labels may wrap, with a fixed
+   two-line label area so icons remain aligned. */
+@media (max-width:340px) {
+  .stApp .st-key-ccs_ios_dock :is(button,a) p {
+    white-space:normal !important; overflow-wrap:normal !important;
+    min-height:2.3em; display:flex !important; align-items:center;
+    justify-content:center;
+  }
+  .stApp .st-key-ccs_ios_dock [data-testid="stButton"] button {
+    height:64px !important; min-height:64px !important;
+  }
+}
+
+.stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a {
+  color:var(--muted) !important;
+  -webkit-text-fill-color:currentColor !important;
+  text-decoration:none !important;
+}
+.stApp .st-key-ccs_ios_dock [data-testid="stLinkButton"] a :is(p,span) {
+  color:inherit !important;
+}
+
+
+/* Home shortcut and semantic opportunity tiles. Explicit foreground/background
+   pairs keep the contrast independent of browser or Streamlit appearance. */
+.stApp .st-key-ccs_positions_home button {
+  width:100%!important; min-height:60px!important; padding:13px 16px!important;
+  border-radius:15px!important; background:var(--positions-bg)!important;
+  border:1px solid var(--positions-border)!important;
+  color:var(--positions-ink)!important; text-align:left!important;
+  justify-content:flex-start!important; gap:10px!important;
+  box-shadow:0 2px 6px rgba(0,0,0,.04)!important;
+}
+.stApp .st-key-ccs_positions_home button::after {
+  content:"›"; margin-left:auto; flex:0 0 auto; font-size:25px;
+  line-height:1; color:var(--positions-ink)!important;
+}
+.stApp .st-key-ccs_positions_home button :is(p,strong,span) {
+  color:var(--positions-ink)!important; -webkit-text-fill-color:currentColor!important;
+  opacity:1!important;
+}
+.stApp .st-key-ccs_positions_home button p {
+  font-size:13px!important; line-height:1.45!important; font-weight:500!important;
+  white-space:normal!important; text-align:left!important; margin:0!important;
+}
+.stApp .st-key-ccs_positions_home button strong {font-size:15px!important;font-weight:750!important}
+.stApp .st-key-ccs_positions_home button [data-testid="stIconMaterial"] {
+  font-size:23px!important; flex-shrink:0;
+}
+.stApp .ccs-ios-saved-tiles > .ccs-opportunity-straddle {
+  background:var(--op-neutral-bg)!important; border:1px solid var(--op-neutral-border);
+  color:var(--op-neutral-ink)!important;
+}
+.stApp .ccs-ios-saved-tiles > .ccs-opportunity-ce {
+  background:var(--op-ce-bg)!important; border:1px solid var(--op-ce-border);
+  color:var(--op-ce-ink)!important;
+}
+.stApp .ccs-ios-saved-tiles > :is(.ccs-opportunity-straddle,.ccs-opportunity-ce) :is(small,strong) {
+  color:inherit!important; -webkit-text-fill-color:currentColor!important; opacity:1!important;
+}
+.stApp .ccs-ios-saved-tiles > :is(.ccs-opportunity-straddle,.ccs-opportunity-ce) small {
+  font-weight:650!important; letter-spacing:.2px;
+}
+
 """
+
 
 
 def apply_terminal_theme(dark: bool) -> None:
     palette = DARK if dark else LIGHT
     variables = ";".join(f"--{key}:{value}" for key, value in palette.items())
     # Only static trusted palette values and CSS are interpolated.
-    st.html(f"<style>:root{{{variables};color-scheme:{'dark' if dark else 'light'}}}{CSS}</style>")
+    st.html(f"<style>:root{{{variables};color-scheme:only {'dark' if dark else 'light'}}}{CSS}</style>")

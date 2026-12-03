@@ -20,7 +20,7 @@ from .technical_ui import attach_technical_columns
 from .r1_today import session_r1_cross
 from .tradingview_links import clickable_stock_frame, TRADINGVIEW_SYMBOL_DISPLAY, tradingview_chart_url
 from .mobile_cards import card_pages, card_value, phone_layout, sort_ce5_rows, card_disclosure
-from .table_layout import dataframe_key, autofit_column_config, autofit_enabled, click_autofit
+from .table_layout import dataframe_key, autofit_column_config, autofit_enabled, click_autofit, financial_column_config
 
 BATCH = 35
 BATCH_INTERVAL_SECONDS = 60.0
@@ -215,8 +215,7 @@ def run_automatic_batch(access, available, snapshot, *, now=None):
 @st.fragment(run_every="3s")
 def _automatic_scan_heartbeat():
     """Only mounted on Home; never continue after navigation or logout."""
-    if (st.session_state.get(FUTURES_STATE)
-            or st.session_state.get("ccs_stock_strategy_active")
+    if (st.session_state.get("ccs_stock_strategy_active")
             or st.session_state.get("ccs_legacy_full_scan")
             or st.session_state.get("ccs_selective_page") != "◎ OTM CE Home"):
         return
@@ -285,7 +284,6 @@ def _strategy_cell_callback(key, frame, entries, expiry, snapshot_key, scan_day)
     """Callback uses the exact displayed snapshot, never a newly sorted frame."""
     if (st.session_state.get("ccs_selective_page") != "◎ OTM CE Home"
             or st.session_state.get("ccs_legacy_full_scan")
-            or st.session_state.get(FUTURES_STATE)
             or st.session_state.get("ccs_stock_strategy_active")):
         return
     access = connected_fyers()
@@ -320,7 +318,7 @@ def _display(frame, *, market=False, futures=False, strategy_context=None, force
         "CMP (₹)": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f"),
         R1_COLUMN: st.column_config.TextColumn("> R1", help="CMP strictly above current monthly R1. Dash = not verified."),
         "Lot size": st.column_config.NumberColumn("Lot size", format="%d"),
-        "Contract size (₹)": st.column_config.NumberColumn("Contract size (₹)", format="₹%.0f"),
+        "Contract size (₹)": st.column_config.NumberColumn("Contract size (₹)", format="₹%.2f"),
         "5%+ OTM CE (%)": st.column_config.NumberColumn("CE ≥ +5% (%)", format="%.2f%%", help="Click the quoted CE percentage to build a covered call."),
         "ATM Straddle Total (₹)": st.column_config.NumberColumn("ATM Straddle Total (₹)", format="₹%.2f", help="Click to build a short ATM straddle."),
         "Straddle (%)": st.column_config.NumberColumn("Straddle (%)", format="%.2f%%", help="Click to build a short ATM straddle."),
@@ -347,7 +345,7 @@ def _display(frame, *, market=False, futures=False, strategy_context=None, force
                          on_select=partial(_strategy_cell_callback, key, raw_frame,
                                            entries, expiry, snapshot_key, scan_day))
     st.dataframe(frame, hide_index=True, use_container_width=True, height=520,
-                 key=key, column_config=autofit_column_config(config, autofit_enabled(st.session_state)),
+                 key=key, column_config=autofit_column_config(financial_column_config(frame,config), autofit_enabled(st.session_state)),
                  **selection)
 
 
@@ -361,8 +359,8 @@ def _mobile_card_face(row, symbol, *, home=False, strike="—"):
             f'<div><b>{escape(symbol)}</b><small>{escape(strike)}</small></div>'
             f'<strong>{escape(card_value(row.get("CMP (₹)"), "CMP (₹)"))}</strong></div>'
             '<div class="ccs-ios-saved-tiles">'
-            f'<div><small>5% OTM CE</small><strong>{escape(card_value(row.get("5%+ OTM CE (%)"), "5%+ OTM CE (%)"))}</strong></div>'
-            f'<div><small>STRADDLE</small><strong>{escape(card_value(row.get("Straddle (%)"), "Straddle (%)"))}</strong></div></div>'
+            f'<div class="ccs-opportunity-straddle"><small>STRADDLE</small><strong>{escape(card_value(row.get("Straddle (%)"), "Straddle (%)"))}</strong></div>'
+            f'<div class="ccs-opportunity-ce"><small>5% OTM CE</small><strong>{escape(card_value(row.get("5%+ OTM CE (%)"), "5%+ OTM CE (%)"))}</strong></div></div>'
             f'<div class="ccs-ios-foot"><span>{escape(size_text)}</span><span>Lot {escape(lot)}</span></div>'
         )
     primary = ("CMP (₹)", "Futures Price (₹)", "Futures vs CMP (%)",
@@ -392,11 +390,11 @@ def _mobile_card_fields(row, current=None, symbol=None):
         quote = current["calls"].get(symbol)
         atm = current["straddles"].get(symbol)
         if quote is not None:
-            fields.extend([("Selected call", f"{quote.strike.normalize():f} CE"),
-                           ("Call premium", f"₹{quote.call_ltp:f}")])
+            fields.extend([("Selected call", f"{quote.strike:.2f} CE"),
+                           ("Call premium", f"₹{quote.call_ltp:.2f}")])
         if atm is not None:
-            fields.extend([("ATM strike", f"{atm.strike.normalize():f} CE + PE"),
-                           ("CE + PE premium", f"₹{atm.call_ltp + atm.put_ltp:f}")])
+            fields.extend([("ATM strike", f"{atm.strike:.2f} CE + PE"),
+                           ("CE + PE premium", f"₹{atm.call_ltp + atm.put_ltp:.2f}")])
     return fields
 
 
@@ -408,13 +406,17 @@ def _card_snapshot_matches(current, strategy_context, symbol):
             and current.get("scan_day") == scan_day and symbol in entries)
 
 
-def _mobile_card_actions(current, strategy_context, symbol, ident):
-    if not _card_snapshot_matches(current, strategy_context, symbol):
-        return
-    entries, expiry, _, _ = strategy_context
+def _mobile_card_actions(current, strategy_context, symbol, ident, row, expiry_hint=None):
+    valid=_card_snapshot_matches(current, strategy_context, symbol)
+    expiry=strategy_context[1] if valid else expiry_hint
     # Native controls only appear below the expanded card. Recheck the accepted
     # snapshot on action; opening the disclosure itself never launches anything.
     with st.container(key=f"ccs_card_details_actions_{ident}"):
+        from .current_positions_ui import setup_button
+        setup_button(symbol,ident,row,expiry)
+        if not valid:
+            return
+        entries, expiry, _, _ = strategy_context
         for label, preset, quotes in (
             ("Build covered call", "Covered call", current["calls"]),
             ("Build ATM straddle", "Short straddle", current["straddles"]),
@@ -459,7 +461,7 @@ def _display_mobile_cards(frame, kind, strategy_context=None):
             fields = _mobile_card_fields(row, current if kind == "home" else None, symbol)
             st.html(card_disclosure(face, fields, tradingview_chart_url(symbol)))
             if kind == "home":
-                _mobile_card_actions(current, strategy_context, symbol, ident)
+                _mobile_card_actions(current, strategy_context, symbol, ident, row)
     if phone_layout() and kind == "home" and end < len(frame):
         if st.button("Show more stocks", key="ccs_home_more", use_container_width=True):
             st.session_state[limit_key] = limit + 12
@@ -540,7 +542,7 @@ def render_home_fyers_unlock():
     """Daily mobile authorization stays on Home; Settings is only for setup."""
     import sys
     from .mobile_fyers_vault import MobileVault, VaultError, exists
-    from .fyers_ui import _local_callback_allowed
+    from .fyers_ui import _local_callback_allowed, reset_fyers_login_attempt
     from .fyers_readonly import (authorization_url, exchange_code, new_state,
                                 parse_authorization_return)
     from . import fyers_local_oauth as oauth
@@ -562,14 +564,12 @@ def render_home_fyers_unlock():
         state["fno_fyers_select_on_next_run"] = True
         state["_fyers_session_note"] = note
         state.pop("ccs_home_fyers_unlock", None)
-        state.pop("ccs_home_manual_state", None)
-        oauth.cancel(state.pop("_fyers_local_state", None))
+        reset_fyers_login_attempt(state)
         st.rerun()
 
     if st.button("Cancel", key="ccs_home_fyers_cancel"):
         state.pop("ccs_home_fyers_unlock", None)
-        state.pop("ccs_home_manual_state", None)
-        oauth.cancel(state.pop("_fyers_local_state", None))
+        reset_fyers_login_attempt(state)
         st.rerun()
 
     vault = state.get("_fyers_mobile_vault")
@@ -587,6 +587,7 @@ def render_home_fyers_unlock():
                 state.pop("_fyers_access", None)
                 state.pop("_fyers_session_note", None)
                 oauth.cancel(state.pop("_fyers_local_state", None))
+                oauth.cancel(state.pop("ccs_home_copy_state", None))
                 for key in ("_fyers_pending_app", "_fyers_pending_secret", "_fyers_oauth_state",
                             "fyers_local_app_id", "fyers_local_app_secret", "ccs_home_manual_state"):
                     state.pop(key, None)
@@ -604,6 +605,13 @@ def render_home_fyers_unlock():
         finish(access, "Unexpired token restored from encrypted mobile vault.")
     credentials = vault.credentials()
     local = _local_callback_allowed()
+    if state.get("ccs_home_login_error"):
+        st.error(state["ccs_home_login_error"])
+        st.caption("Paste the correct URL from this login, or start fresh below.")
+    if st.button("Restart authorization · fresh login", key="ccs_home_fyers_restart",
+                 use_container_width=True):
+        reset_fyers_login_attempt(state)
+        st.rerun()
     if local:
         try:
             pending, url = oauth.prepare(credentials, vault, state.get("_fyers_local_state"))
@@ -612,7 +620,17 @@ def render_home_fyers_unlock():
             st.caption("Complete FYERS sign-in. Its local redirect opens CCS Home automatically.")
         except FyersDataError as exc:
             st.warning(str(exc))
-    with st.expander("Manual authorization fallback", expanded=not local):
+    if local:
+        try:
+            copy_state, copy_login = oauth.prepare(
+                credentials, vault, state.get("ccs_home_copy_state"), copy_return=True)
+            state["ccs_home_copy_state"] = copy_state
+            st.link_button("Authorize FYERS · Copy URL after login", copy_login,
+                           use_container_width=True)
+            st.caption("After login, tap Copy authorization URL on the returned CCS page. Then switch back here.")
+        except FyersDataError as exc:
+            st.warning(str(exc))
+    with st.expander("Use FYERS website redirect instead", expanded=not local):
         if not local:
             st.caption("Automatic return requires CCS at its configured local callback address.")
         manual = state.get("ccs_home_manual_state")
@@ -621,26 +639,35 @@ def render_home_fyers_unlock():
             state["ccs_home_manual_state"] = manual
         st.link_button("Open FYERS login", authorization_url(credentials[0], manual),
                        use_container_width=True)
-        with st.form("ccs_home_fyers_return", clear_on_submit=True):
-            redirected = st.text_input("Paste full FYERS redirect URL", type="password",
-                                       autocomplete="off")
-            connect = st.form_submit_button("Connect FYERS", type="primary",
-                                            use_container_width=True)
-        if connect:
-            try:
+        st.caption("On the FYERS-owned redirect page, copy the full address from the browser address bar.")
+    with st.form("ccs_home_fyers_return", clear_on_submit=True):
+        redirected = st.text_input("Paste full FYERS redirect URL", type="password",
+                                   autocomplete="off", placeholder="Paste copied authorization URL here")
+        connect = st.form_submit_button("Connect FYERS", type="primary",
+                                        use_container_width=True)
+    if connect:
+        try:
+            if redirected.strip().startswith(oauth.CALLBACK):
+                access, returned_vault, _ = oauth.consume_copy_url(
+                    redirected, state.get("ccs_home_copy_state"), allow=local)
+                if returned_vault is not vault:
+                    raise FyersDataError("FYERS vault changed. Start a new login.")
+            else:
+                manual = state.get("ccs_home_manual_state")
                 code = parse_authorization_return(redirected, manual)
                 state.pop("ccs_home_manual_state", None)
                 access = exchange_code(credentials[0], credentials[1], code)
                 if "TCS" not in fetch_cash_quotes(access, ["TCS"]):
                     raise FyersDataError("FYERS market-data verification failed. Sign in again.")
-                try:
-                    vault.save_access(access, credentials[1])
-                    note = "FYERS verified and saved."
-                except (VaultError, FyersDataError):
-                    note = "FYERS verified for this session; secure storage unavailable."
-                finish(access, note)
-            except FyersDataError as exc:
-                st.error(str(exc))
+            try:
+                vault.save_access(access, credentials[1])
+                note = "FYERS verified and saved."
+            except (VaultError, FyersDataError):
+                note = "FYERS verified for this session; secure storage unavailable."
+            finish(access, note)
+        except (FyersDataError, VaultError) as exc:
+            state["ccs_home_login_error"] = str(exc)
+            st.rerun()
 
 
 def render_ios_disconnected_home():
@@ -665,10 +692,13 @@ def render_ios_disconnected_home():
             st.button("Connection settings", key="ccs_ios_connect_settings",
                       use_container_width=True, disabled=bool(st.session_state.get(PENDING_KEY)),
                       on_click=lambda: st.session_state.update(ccs_selective_page="⚙ Settings"))
-    render_ios_saved_shortlist(saved, disconnected=True)
+    render_ios_saved_shortlist(saved, disconnected=True, show_all=bool(st.session_state.get("ccs_locked_show_all")))
+    if saved and not st.session_state.get("ccs_locked_show_all") and st.button("Show all saved stocks", key="ccs_locked_all", use_container_width=True):
+        st.session_state["ccs_locked_show_all"] = True
+        st.rerun()
 
 
-def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=None):
+def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=None, show_all=False):
     """Use the identical mobile card tree for cached and newly accepted data."""
     st.markdown("### Opportunities")
     if saved is None:
@@ -679,9 +709,18 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
     if not rows:
         st.caption("No opportunities match the accepted filters.")
         return
-    frame = sort_ce5_rows(pd.DataFrame(rows))
-    st.caption("Sorted by 5% OTM CE premium · highest first")
-    if strategy_context is not None:
+    from .mobile_refresh_policy import top_symbols
+    full_frame = sort_ce5_rows(pd.DataFrame(rows))
+    leaders = top_symbols(rows)
+    frame = full_frame if show_all else full_frame.loc[full_frame["Stock"].isin(leaders)]
+    if show_all:
+        st.caption("All saved opportunities · CE bands 0.25% · bullish stocks first within each band")
+    else:
+        st.caption(f"Top 10 CE + top 10 ATM straddles · {len(frame)} unique stocks · bullish tie-break within 0.25% CE bands")
+    if frame.empty:
+        st.caption("No ranked premium quotes available.")
+        return
+    if strategy_context is not None and set(frame["Stock"]).issubset(strategy_context[0]):
         with st.expander("Display options"):
             view = st.radio("Results layout", ["Full table", "Mobile cards"], index=1,
                             key="ccs_unified_home_layout")
@@ -692,27 +731,26 @@ def render_ios_saved_shortlist(saved, *, disconnected=False, strategy_context=No
                 # Keep the original interactive table, but only by explicit selection.
                 _display(frame, strategy_context=strategy_context, forced_view="Full table")
             return
-    limit = max(12, int(st.session_state.get("ccs_saved_card_limit",12)))
-    st.caption(f"Showing 1–{min(limit,len(frame))} of {len(frame)}")
-    for _, row in frame.iloc[:limit].iterrows():
+    for _, row in frame.iterrows():
         symbol = str(row["Stock"])
         ident = sha256(symbol.encode()).hexdigest()[:16]
         with st.container(border=True, key=f"ccs_ios_saved_card_{ident}"):
             strike = card_value(row.get("CE strike"), "CE strike")
             if strike != "—":
-                strike = f"{float(row['CE strike']):g} CE"
+                strike = f"{float(row['CE strike']):.2f} CE"
             current = _snapshot(connected_fyers()) if strategy_context is not None else None
             if not _card_snapshot_matches(current, strategy_context, symbol):
                 current = None
             face = _mobile_card_face(row, symbol, home=True, strike=strike)
-            fields = _mobile_card_fields(row, current, symbol)
-            note = "" if current is not None else "Saved quotes · accept a fresh scan to enable strategy actions."
+            fields = _mobile_card_fields(row.drop(labels=["quote_at"], errors="ignore"), current, symbol)
+            stamp = row.get("quote_at") or saved.get("saved_at")
+            note = "" if current is not None else "Cached quotes · refresh this stock before using live strategy actions."
+            if isinstance(stamp, str):
+                quote_time = datetime.fromisoformat(stamp).astimezone(IST).strftime("%d %b %H:%M IST")
+                st.caption("Quotes · " + quote_time)
             st.html(card_disclosure(face, fields, tradingview_chart_url(symbol), note))
-            _mobile_card_actions(current, strategy_context, symbol, f"saved_{ident}")
-    if limit < len(frame) and st.button("Show more stocks", key="ccs_saved_more", use_container_width=True):
-        st.session_state["ccs_saved_card_limit"] = limit + 12
-        st.rerun()
-    st.download_button("Download shortlist CSV", frame.to_csv(index=False), "ccs-shortlist.csv", key="ccs_ios_saved_csv")
+            _mobile_card_actions(current, strategy_context, symbol, f"saved_{ident}", row, saved.get("expiry") or saved.get("filters",{}).get("expiry"))
+    st.download_button("Download shortlist CSV", full_frame.to_csv(index=False), "ccs-shortlist.csv", key="ccs_ios_saved_csv")
 
 
 def render_selective_home():
@@ -794,7 +832,6 @@ def render_selective_home():
                                          key="selective_r1_choice")
                 st.caption("Call strike ≥ 5% above CMP. Startup refresh is automatic.")
                 apply = st.form_submit_button("Apply filters / Start scan", type="primary", use_container_width=True)
-                show_futures = st.form_submit_button("Show futures · < ₹7L", use_container_width=True)
     else:
         with st.container():
             with st.form("selective_scan_filters"):
@@ -818,26 +855,10 @@ def render_selective_home():
                                      horizontal=True, key="selective_r1_choice",
                                      help="Above R1 only excludes both below/equal R1 and unknown R1. "
                                           "History is requested only after contract and CE filters.")
-                note, action, future_action = st.columns([2, 1, 1])
+                note, action = st.columns([2, 1])
                 note.caption("No market-data requests before Start scan.")
                 apply = action.form_submit_button("Apply filters / Start scan", type="primary",
                                                  use_container_width=True)
-                show_futures = future_action.form_submit_button("Show futures · < ₹7L", use_container_width=True)
-    if show_futures:
-        if phone_layout():
-            from .mobile_refresh import JOB
-            job = st.session_state.get(JOB)
-            if job and not job["future"].done():
-                st.warning("Cancel or finish the background refresh before requesting futures.")
-                return
-        if snapshot:
-            snapshot["auto_scan"] = False
-        render_futures_discount_request(access, universe, expiry)
-    if apply:
-        st.session_state.pop(FUTURES_STATE, None)
-    elif st.session_state.get(FUTURES_STATE):
-        render_futures_discount(access, universe, expiry)
-        return
     if phone_layout():
         from .mobile_refresh_ui import render_mobile_refresh
         render_mobile_refresh(access, universe,
@@ -1023,7 +1044,7 @@ def render_selective_market():
     if not crossed.empty:
         crossed["R1 crossed at"] = crossed["Stock"].map(lambda s: snapshot["crosses"][s].first_bar_time)
         st.markdown("#### Crossed monthly R1 today")
-        st.dataframe(crossed, hide_index=True, use_container_width=True)
+        st.dataframe(crossed, hide_index=True, use_container_width=True,column_config=financial_column_config(crossed))
     st.caption(f"{len(snapshot['levels'])} daily histories cached · {len(snapshot['crosses'])} intraday checks · no background loading")
     _display(result, market=True)
     st.download_button("Download shortlist CSV", result.to_csv(index=False),

@@ -14,6 +14,8 @@ from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import hmac
 import json
+import os
+from pathlib import Path
 import re
 import secrets
 from threading import RLock
@@ -258,12 +260,36 @@ def nse_equity_symbol(ticker: str) -> str:
 
 
 def _rate_gate():
-    """One shared bounded FYERS data budget across home, scanner and history."""
+    """Share request-start pacing between the foreground scanner and local worker."""
     global _LAST_CALL
     with LOCK:
-        pause = MIN_API_INTERVAL - (clock.monotonic() - _LAST_CALL)
-        if pause > 0:
-            clock.sleep(pause)
+        if os.name == "posix":
+            import fcntl
+            from .mobile_fyers_vault import _secure_dir
+            path = Path.home() / ".ccs-private" / "fyers-rate.lock"
+            try:
+                _secure_dir(path)
+                fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    try:
+                        previous = float(os.read(fd, 128) or b"0")
+                    except ValueError:
+                        previous = 0.0
+                    now = clock.monotonic()
+                    if 0 <= now - previous < MIN_API_INTERVAL:
+                        clock.sleep(MIN_API_INTERVAL - (now - previous))
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    os.ftruncate(fd, 0)
+                    os.write(fd, str(clock.monotonic()).encode())
+                finally:
+                    os.close(fd)
+            except (OSError, ValueError):
+                raise FyersDataError("Local FYERS pacing lock unavailable. No request sent.") from None
+        else:
+            pause = MIN_API_INTERVAL - (clock.monotonic() - _LAST_CALL)
+            if pause > 0:
+                clock.sleep(pause)
         _LAST_CALL = clock.monotonic()
 
 
@@ -681,3 +707,65 @@ def fetch_strategy_chain(access, symbol, expiry, epoch, *, get=None):
         "timestamp": epoch, "greeks": "0",
     }, get=get)
     return parse_strategy_chain(payload, symbol, expiry)
+
+
+@dataclass(frozen=True)
+class FyersInsurance:
+    symbol: str
+    expiry: str
+    strike: Decimal
+    underlying_ltp: Decimal
+    put_ltp: Decimal
+    premium_pct: Decimal
+    ask: Decimal | None = None
+
+
+def parse_insurance_chain(payload, symbol, expiry):
+    """Nearest actual strike, same-chain spot; no CE quote required."""
+    inner=payload.get("data")
+    chain=inner.get("optionsChain") if isinstance(inner,dict) else None
+    if not isinstance(chain,list) or not chain or len(chain)>500:
+        return None
+    underlying=nse_equity_symbol(symbol)
+    spots=[_positive(r.get("ltp")) for r in chain if isinstance(r,dict)
+           and r.get("symbol")==underlying and r.get("option_type")==""
+           and str(r.get("strike_price")) in ("-1","-1.0")]
+    if len(spots)!=1 or spots[0] is None:
+        return None
+    spot=spots[0]
+    month,year=expiry.split("-")
+    prefix=underlying[:-3]+year+month
+    strikes=set()
+    puts={}
+    for row in chain:
+        if not isinstance(row,dict):
+            continue
+        name=row.get("symbol")
+        kind=row.get("option_type")
+        strike=_positive(row.get("strike_price"))
+        if kind not in ("CE","PE") or not isinstance(name,str) or strike is None or not name.startswith(prefix) or not name.endswith(kind):
+            continue
+        if _positive(name[len(prefix):-2])!=strike:
+            continue
+        strikes.add(strike)
+        if kind=="PE":
+            puts[strike]=None if strike in puts else row
+    if not strikes:
+        return None
+    strike=min(strikes,key=lambda x:(abs(x-spot),x))
+    row=puts.get(strike)
+    if not row:
+        return None
+    premium=_positive(row.get("ltp"))
+    if premium is None:
+        return None
+    return FyersInsurance(symbol,expiry,strike,spot,premium,premium*100/spot,_nonnegative(row.get("ask")))
+
+
+def fetch_insurance(access,symbol,expiry,epoch,*,get=None):
+    if not isinstance(epoch,str) or not epoch.isdigit():
+        raise FyersDataError("FYERS selected expiry timestamp is invalid.")
+    payload=_get(access,"/data/options-chain-v3",{
+        "symbol":nse_equity_symbol(symbol),"strikecount":5,
+        "timestamp":epoch,"greeks":"0"},get=get)
+    return parse_insurance_chain(payload,symbol,expiry)
