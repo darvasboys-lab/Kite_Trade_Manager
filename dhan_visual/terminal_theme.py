@@ -604,16 +604,15 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
   word-break:normal !important; text-align:center !important;
   color:inherit !important;
 }
-/* At very narrow widths only the longest labels may wrap, with a fixed
-   two-line label area so icons remain aligned. */
+/* Seven destinations stay in one row even on narrow phones. */
 @media (max-width:340px) {
   .stApp .st-key-ccs_ios_dock :is(button,a) p {
-    white-space:normal !important; overflow-wrap:normal !important;
-    min-height:2.3em; display:flex !important; align-items:center;
-    justify-content:center;
+    font-size:8px !important; white-space:nowrap !important;
+    overflow-wrap:normal !important;
   }
-  .stApp .st-key-ccs_ios_dock [data-testid="stButton"] button {
-    height:64px !important; min-height:64px !important;
+  .stApp .st-key-ccs_ios_dock :is(button,a) [data-testid="stIconMaterial"] {
+    width:19px !important; height:19px !important;
+    font-size:19px !important; line-height:19px !important;
   }
 }
 
