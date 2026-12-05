@@ -23,7 +23,7 @@ def payload_for(snapshot, frame):
     rows = json.loads(frame.to_json(orient="records"))
     for row in rows:
         symbol = row["Stock"]
-        row["quote_at"] = snapshot["completed_at"]
+        row["quote_at"] = snapshot.get("chain_times", {}).get(symbol, snapshot["completed_at"])
         call = snapshot["calls"].get(symbol)
         atm = snapshot["straddles"].get(symbol)
         levels = snapshot["levels"].get(symbol)
