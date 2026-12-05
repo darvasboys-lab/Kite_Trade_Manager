@@ -9,6 +9,24 @@ from .fyers_readonly import (
 D = Decimal
 
 
+def within_contract_cap(spot, lot, cap_rupees):
+    """Inclusive cap, using decimal arithmetic and only valid positive quotes."""
+    try:
+        price = D(str(spot))
+        limit = D(str(cap_rupees))
+        return (price.is_finite() and limit.is_finite() and price > 0
+                and type(lot) is int and lot > 0 and limit > 0
+                and price * lot <= limit)
+    except (ValueError, TypeError, ArithmeticError):
+        return False
+
+
+def eligible_contracts(lots, cash, cap_rupees):
+    """Determine the option/history request universe before expensive calls."""
+    return sorted(symbol for symbol, lot in lots.items()
+                  if symbol in cash and within_contract_cap(cash[symbol], lot, cap_rupees))
+
+
 def trend_for(spot, levels):
     """Soft trend classification; R1 and EMA200 are context, not hard gates."""
     e10, e20, e50 = levels.ema10, levels.ema20, levels.ema50
