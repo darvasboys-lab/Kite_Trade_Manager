@@ -41,7 +41,7 @@ def _cache_path(kind):
 def _read_saved(kind):
     try:
         path = _cache_path(kind)
-        if path.stat().st_size > 4_000_000:
+        if path.stat().st_size > (cp.MAX_BYTES if kind == "collar-v1" else 4_000_000):
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("version") != 1 or not isinstance(data.get("rows"), list):
@@ -56,7 +56,10 @@ def _save_saved(kind, data):
     tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(dict(data, version=1), allow_nan=False)
+        payload = json.dumps(dict(data, version=1), allow_nan=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > (cp.MAX_BYTES if kind == "collar-v1" else 4_000_000):
+            st.warning("Local result cache exceeds size limit; recovery data retained.")
+            return False
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
             tmp = f.name
             f.write(payload)
