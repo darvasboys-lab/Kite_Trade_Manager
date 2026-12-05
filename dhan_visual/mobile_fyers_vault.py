@@ -170,6 +170,37 @@ class MobileVault:
             raise VaultError("Could not update private FYERS vault.") from exc
         self.raw, self.data = raw, data
 
+    def redirect_mode(self):
+        """Non-secret preference, stored alongside encrypted credentials."""
+        value = self.data.get("redirect_mode")
+        return value if value in ("local", "website") else None
+
+    def save_redirect_mode(self, mode):
+        if mode not in ("local", "website"):
+            raise VaultError("Unknown FYERS redirect method.")
+        if self.redirect_mode() != mode:
+            self._replace({**self.data, "redirect_mode": mode})
+
+    def refresh_access(self):
+        """Pick up a token saved by another callback tab, without exposing secrets.
+        Only refresh a vault with the same salt and credentials; never adopt
+        changed credentials or recreate a deleted vault.
+        """
+        try:
+            with _locked(self.path):
+                raw = _read(self.path)
+            if raw == self.raw:
+                return self.access()
+            if not raw.startswith(HEADER + self.salt):
+                return None
+            data = _decode(raw, self.cipher)
+            if (data["id"], data["secret"]) != self.credentials():
+                return None
+            self.raw, self.data = raw, data
+            return self.access()
+        except (OSError, VaultError):
+            return None
+
     def save_credentials(self, app_id, secret):
         app_id, secret = validate_app_id(app_id), _valid_secret(secret)
         if (app_id, secret) != self.credentials():
