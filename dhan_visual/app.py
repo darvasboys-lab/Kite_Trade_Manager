@@ -120,8 +120,9 @@ else:
                   on_click=lambda: st.session_state.update(ccs_selective_page="⚙ Settings"))
     primary_pages = ["◎ OTM CE Home", "⌕ Market Screener", "◇ Strategy Builder", "▥ Manage Trade", "⚙ Settings"]
     from dhan_visual.opportunity_tabs import INSURANCE_PAGE,FUTURES_PAGE,render_insurance,render_discounted_futures
+    from dhan_visual.collar_ui import COLLAR_PAGE, render_collar
     TERMINAL_PAGE = "Terminal"
-    pages = primary_pages+[INSURANCE_PAGE,FUTURES_PAGE,TERMINAL_PAGE]
+    pages = primary_pages+[INSURANCE_PAGE,FUTURES_PAGE,COLLAR_PAGE,TERMINAL_PAGE]
     def navigate(target):
         if target == current_positions_ui.PAGE:
             st.session_state["ccs_positions_section"] = "Current positions"
@@ -162,6 +163,9 @@ else:
     elif page == INSURANCE_PAGE:
         render_insurance()
         current_positions_ui.page_footer("06")
+    elif page == COLLAR_PAGE:
+        render_collar()
+        current_positions_ui.page_footer("08")
     elif page == FUTURES_PAGE:
         render_discounted_futures()
         current_positions_ui.page_footer("07")
@@ -409,6 +413,7 @@ if phone and not legacy:
             (primary_pages[0], "Home", ":material/home:", "OTM CE Home"),
             (FUTURES_PAGE, "Futures", ":material/trending_down:", "Discounted Futures"),
             (INSURANCE_PAGE, "Insure", ":material/shield:", "Cheap Insurance"),
+            (COLLAR_PAGE, "Collar", ":material/shield:", "Bullish Collar"),
             (primary_pages[3], "My Trades", ":material/work_outline:", "My Trades"),
             (primary_pages[4], "Settings", ":material/settings:", "Settings"),
             (TERMINAL_PAGE, "Terminal", ":material/terminal:", "Local Termux console"),
