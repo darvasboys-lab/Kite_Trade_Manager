@@ -10,22 +10,124 @@ from . import market_session, scan_checkpoint as cp
 from . import selective_scan as scan
 from . import current_positions_ui as ui
 from .fyers_ui import connected_fyers, _scope
-from .fyers_readonly import FyersDataError, fetch_daily_levels, resolve_expiry_timestamp
+from .fyers_readonly import FyersDataError, fetch_daily_levels, resolve_expiry_timestamp, fetch_cash_quotes
 from .opportunity_tabs import _universe, _home_job_busy, _read_saved, _save_saved
-from .collar import collar_combinations, fetch_collar_chain, trend_for
+from .collar import collar_combinations, fetch_collar_chain, trend_for, eligible_contracts, within_contract_cap
 
 COLLAR_PAGE = "Bullish Collar"
-STATE = "ccs_collar_scan_v1"
+STATE = "ccs_collar_scan_v2"
 CACHE = "collar-v1"
 
 
-def _checkpoint(state, *, force=False):
-    writer = state.get("checkpoint_writer")
-    if writer is None:
+def _checkpoint(state):
+    """Flush after each price batch and each stock, not only every two minutes."""
+    payload = {k: state.get(k) for k in (
+        "expiry", "cap_rupees", "at", "cash", "cash_index", "stage",
+        "index", "count", "rows", "errors", "epoch", "expiry_date", "over_cap")}
+    ok = state["checkpoint_writer"].save(payload, force=True)
+    state["checkpoint_ok"] = ok
+    return ok
+
+
+def _restore_checkpoint(state, previous):
+    """The identity binds day, expiry, entire lot universe and selected cap."""
+    if not isinstance(previous, dict):
+        return False
+    try:
+        if previous["expiry"] != state["expiry"] or previous["cap_rupees"] != state["cap_rupees"]:
+            return False
+        n = previous["cash_index"]
+        cash = previous["cash"]
+        names = state["all_symbols"]
+        if type(n) is not int or not 0 <= n <= len(names) or not isinstance(cash, dict):
+            return False
+        if not set(cash) <= set(names[:n]):
+            return False
+        if any(not Decimal(v).is_finite() or Decimal(v) <= 0 for v in cash.values()):
+            return False
+        stage = previous["stage"]
+        if stage not in ("cash", "chain") or (stage == "chain" and n != len(names)):
+            return False
+        eligible = eligible_contracts(state["lots"], cash, state["cap_rupees"]) if stage == "chain" else []
+        index = previous["index"]
+        if type(index) is not int or not 0 <= index <= len(eligible) or previous["count"] != len(eligible):
+            return False
+        rows = previous["rows"]
+        if not isinstance(rows,list) or any(not isinstance(row,dict)
+                or row.get("symbol") not in eligible[:index]
+                or not within_contract_cap(row["spot"], state["lots"][row["symbol"]], state["cap_rupees"])
+                for row in rows):
+            return False
+        if len({row["symbol"] for row in rows}) != len(rows):
+            return False
+        epoch = previous["epoch"]
+        if epoch is not None and (not isinstance(epoch,str) or not epoch.isdigit()):
+            return False
+        if type(previous["errors"]) is not int or not 0 <= previous["errors"] <= index:
+            return False
+        if type(previous["over_cap"]) is not int or not 0 <= previous["over_cap"] <= index:
+            return False
+        state.update({k:previous[k] for k in (
+            "at","cash","cash_index","stage","index","count","rows","errors","epoch","expiry_date","over_cap")})
+        state["symbols"] = eligible
+        state["checkpoint_ok"] = True
+        return True
+    except (KeyError, ValueError, TypeError, ArithmeticError):
+        return False
+
+
+def _scan_step(state, access):
+    """One bounded request batch or one qualified stock per fragment tick."""
+    if state["stage"] == "cash":
+        names = state["all_symbols"]
+        start = state["cash_index"]
+        batch = names[start:start+50]
+        if batch:
+            quotes = fetch_cash_quotes(access, batch)
+            for symbol in batch:
+                q = quotes.get(symbol)
+                if q is not None and q.price.is_finite() and q.price > 0:
+                    state["cash"][symbol] = str(q.price)
+            state["cash_index"] += len(batch)
+        if state["cash_index"] == len(names):
+            state["symbols"] = eligible_contracts(state["lots"], state["cash"], state["cap_rupees"])
+            state["count"] = len(state["symbols"])
+            state["stage"] = "chain"
+        state["at"] = scan._stamp()
+        _checkpoint(state)
         return
-    payload = {k: state.get(k) for k in ("expiry","at","index","count","rows","errors","epoch","expiry_date")}
-    if not writer.save(payload, force=force):
-        st.warning("Collar recovery checkpoint could not be saved.")
+    if state["index"] >= state["count"]:
+        return
+    symbol = state["symbols"][state["index"]]
+    lot = state["lots"][symbol]
+    if not state["epoch"]:
+        state["epoch"], state["expiry_date"] = resolve_expiry_timestamp(access, state["expiry"], probe=symbol)
+    try:
+        spot, chain = fetch_collar_chain(access, symbol, state["expiry"], state["epoch"])
+        # The stock may have crossed the cap since the initial cash snapshot.
+        if not within_contract_cap(spot, lot, state["cap_rupees"]):
+            state["over_cap"] += 1
+        else:
+            levels = fetch_daily_levels(access, symbol)
+            trend = trend_for(spot, levels)
+            if trend:
+                combos = collar_combinations(spot, chain, lot)
+                if combos:
+                    values = {k: float(getattr(levels,k)) if getattr(levels,k) is not None else None
+                              for k in ("ema10","ema20","ema50","ema200")}
+                    state["rows"].append(dict(symbol=symbol, spot=float(spot), lot=lot,
+                        contract=float(spot*lot), trend=trend, combos=combos,
+                        levels_at=levels.asof, r1=float(levels.monthly_r1) if levels.monthly_r1 else None,
+                        quote_at=scan._stamp(), **values))
+    except FyersDataError as exc:
+        msg = str(exc).lower()
+        # Transport, auth and rate failures are retryable; do not advance cursor.
+        if any(word in msg for word in ("expired","unauthorized","rate limit","unreachable","reconnect","http ","session","unreadable")):
+            raise
+        state["errors"] += 1
+    state["index"] += 1
+    state["at"] = scan._stamp()
+    _checkpoint(state)
 
 
 def _fmt(v):
@@ -42,14 +144,13 @@ def _rank(row, mode):
     return (row["rr"] if row["rr"] is not None else -1, row["reward"])
 
 
-def _results(data):
+def _results(data, cap):
     st.caption(f"{data['expiry']} · {data['at']} IST snapshot · "
                f"{data['index']}/{data['count']} checked · {data.get('errors', 0)} data errors")
     if not data["rows"]:
         st.info("No quoted bullish collars in this snapshot.")
         return
     cols = st.columns(2)
-    cap = cols[0].number_input("Contract cap (₹ lakh)", 1.0, 100.0, 7.0, 0.5, key="collar_cap")
     floor = cols[1].slider("PE distance max (%)", 0.0, 2.0, 2.0, 0.25, key="collar_floor")
     up = cols[0].slider("Minimum CE room (%)", 0.0, 20.0, 0.0, 0.5, key="collar_up")
     fin = cols[1].number_input("Minimum financing (%)", 0.0, 1000.0, 0.0, 5.0, key="collar_fin")
@@ -58,7 +159,7 @@ def _results(data):
     query = st.text_input("Search stock", key="collar_query").strip().upper()
     matches = []
     for stock in data["rows"]:
-        if stock["contract"] >= cap * 100000 or query not in stock["symbol"]:
+        if stock["contract"] > cap or query not in stock["symbol"]:
             continue
         if trend != "All bullish" and stock["trend"] != trend:
             continue
@@ -101,7 +202,7 @@ def _results(data):
                                     for k in frame.columns if k not in ("Stock", "Trend", "Lot")})
     selected = st.selectbox("View strike ladder and payoff", [s["symbol"] for s, _ in matches], key="collar_detail")
     stock, eligible = next(item for item in matches if item[0]["symbol"] == selected)
-    st.caption("Daily EMA 10 / 20 / 50 / 200: " + " / ".join(_fmt(stock[k]) for k in ("ema10","ema20","ema50","ema200"))
+    if stock.get("quote_at"):\n        st.caption("Quote captured " + stock["quote_at"])\n    st.caption("Daily EMA 10 / 20 / 50 / 200: " + " / ".join(_fmt(stock[k]) for k in ("ema10","ema20","ema50","ema200"))
                + " · Monthly R1 " + _fmt(stock["r1"]) + " · Daily bars through " + stock["levels_at"])
     # The full valid ladder is available for the selected symbol, independent of
     # optional display filters; anomalous books remain excluded.
@@ -138,62 +239,49 @@ def _progress():
     if not state:
         return
     access = connected_fyers()
-    active = access and state["key"] == (_scope(access, [], state["expiry"]), market_session.session_day())
-    if state["running"] and (not active or not (state["force"] or market_session.is_refresh_open())):
+    active = access and state["key"] == (_scope(access, [], state["expiry"]), market_session.session_day(), state["cap_rupees"])
+    allowed = active and (state["force"] or market_session.is_refresh_open())
+    if state["running"] and not allowed:
         state["running"] = False
         state["error"] = "Scan paused: market closed or FYERS session changed."
     if state["running"]:
         try:
-            if not state["epoch"]:
-                state["epoch"], state["expiry_date"] = resolve_expiry_timestamp(access, state["expiry"], probe=state["symbols"][0])
-            # One stock per tick keeps the page responsive and reuses the global rate gate.
-            symbol = state["symbols"][state["index"]]
-            try:
-                levels = fetch_daily_levels(access, symbol)
-                spot, chain = fetch_collar_chain(access, symbol, state["expiry"], state["epoch"])
-                trend = trend_for(spot, levels)
-                lot = state["lots"][symbol]
-                if trend:
-                    combos = collar_combinations(spot, chain, lot)
-                    if combos:
-                        values = {k: float(getattr(levels,k)) if getattr(levels,k) is not None else None
-                                  for k in ("ema10","ema20","ema50","ema200")}
-                        state["rows"].append(dict(symbol=symbol, spot=float(spot), lot=lot,
-                            contract=float(spot*lot), trend=trend, combos=combos,
-                            levels_at=levels.asof, r1=float(levels.monthly_r1) if levels.monthly_r1 else None, **values))
-            except FyersDataError as exc:
-                msg = str(exc)
-                if any(word in msg.lower() for word in ("expired","unauthorized","rate limit","unreachable","reconnect")):
-                    raise
-                state["errors"] += 1
-            state["index"] += 1
-            state["at"] = scan._stamp()
-            _checkpoint(state)
-            if state["index"] == state["count"]:
+            _scan_step(state, access)
+            if state["stage"] == "chain" and state["index"] == state["count"]:
                 state["running"] = False
-                if state["errors"] == state["count"]:
-                    state["error"] = "All stock requests failed; previous snapshot retained."
+                if not state["cash"] or (state["count"] and state["errors"] == state["count"]):
+                    state["error"] = "No usable quotes returned; previous snapshot retained. Refresh to retry."
+                    cp.clear("collar", state["checkpoint_id"])
                 else:
-                    payload = {k: state[k] for k in ("expiry","at","index","count","rows","errors")}
-                    if not _save_saved(CACHE, payload):
-                        state["error"] = "Snapshot could not be saved."
+                    payload = {k: state[k] for k in ("expiry","cap_rupees","at","index","count","rows","errors")}
+                    if _save_saved(CACHE, payload):
+                        cp.clear("collar", state["checkpoint_id"])
+                        state["published"] = True
                     else:
-                        cp.clear("collar", state.get("checkpoint_id"))
+                        state["error"] = "Snapshot could not be published; checkpoint retained."
         except FyersDataError as exc:
             state["running"] = False
             state["error"] = str(exc)
         except Exception:
             state["running"] = False
-            state["error"] = "Unexpected collar scan error; previous snapshot retained."
-    if not state["running"] and state["index"] < state["count"]:
-        _checkpoint(state, force=True)
-    st.progress(state["index"]/max(1,state["count"]), text=f'{state["index"]}/{state["count"]} stocks scanned')
+            state["error"] = "Unexpected collar scan error; completed checkpoints retained."
+    if state["stage"] == "cash":
+        total = len(state["all_symbols"])
+        st.progress(state["cash_index"]/max(1,total), text=f'{state["cash_index"]}/{total} stock prices checked · filtering contract size first')
+    else:
+        st.progress(state["index"]/max(1,state["count"]) if state["count"] else 1.0,
+                    text=f'{state["index"]}/{state["count"]} eligible contracts scanned')
+        st.caption(f'{len(state["cash"])-state["count"]} above cap at screening · {len(state["all_symbols"])-len(state["cash"])} without CMP · {state["over_cap"]} crossed cap later')
+    if state.get("checkpoint_ok"):
+        st.caption("Recovery saved through " + state["at"] + " · every completed stock")
+    elif state["cash_index"] or state["index"]:
+        st.warning("Recovery checkpoint could not be saved. Last successful checkpoint retained.")
     if state["running"]:
         if st.button("Pause collar scan", key="collar_pause"):
             state["running"] = False
-            _checkpoint(state, force=True)
+            _checkpoint(state)
             st.rerun(scope="fragment")
-    elif active and state["index"] < state["count"] and (state["force"] or market_session.is_refresh_open()):
+    elif allowed and not state.get("published") and (state["stage"] == "cash" or state["index"] < state["count"] or (state["cash"] and state["errors"] < state["count"])):
         if st.button("Resume collar scan", key="collar_resume"):
             state["error"] = ""
             state["running"] = True
@@ -201,20 +289,28 @@ def _progress():
     if state["error"]:
         st.warning(state["error"])
     saved = _read_saved(CACHE)
-    if saved and (state["running"] or state["error"] or state["index"]<state["count"]):
-        st.caption("Showing previous saved snapshot while new scan is incomplete.")
-        _results(saved)
-    else:
-        _results(state)
+    if state["rows"] and not state.get("published"):
+        st.caption("New partial results · saved as recovery data, not a completed snapshot.")
+        _results(state, state["cap_rupees"])
+    elif saved:
+        st.caption("Last completed snapshot · its original scan cap and quote times apply.")
+        _results(saved, state["cap_rupees"])
+    elif state.get("published"):
+        _results(state, state["cap_rupees"])
 
 
 def render_collar():
     ui.trade_head("Bullish Collar", "Protected equity · buy PE · sell CE")
-    st.caption("All NSE stock F&O contracts · PE no more than 2% below CMP · flexible CE · PE ask / CE bid estimates")
+    st.caption("Filter by CMP × lot size before any per-stock option-chain or EMA request. PE no more than 2% below CMP.")
     access = connected_fyers()
     opened = market_session.is_refresh_open()
     cached = _read_saved(CACHE)
     state = st.session_state.get(STATE)
+    default = float(st.session_state.get("ccs_collar_last_cap", 7.0))
+    cap_lakh = st.number_input("Maximum contract size (₹ lakh)", 1.0, 100.0, default, 0.5, key="collar_scan_cap")
+    st.session_state["ccs_collar_last_cap"] = cap_lakh
+    cap = int(Decimal(str(cap_lakh)) * 100000)
+    st.caption(f"Only contracts up to ₹{cap:,.0f} will be scanned. Save after every stock; resume with the same cap and expiry.")
     if not opened:
         st.caption("Market closed · saved snapshot only unless Force Load is selected.")
     if not access:
@@ -224,43 +320,36 @@ def render_collar():
         if state:
             state["running"] = False
         if cached:
-            _results(cached)
-        elif state:
-            _results(state)
+            _results(cached, cap)
+        elif state and state["rows"]:
+            st.caption("Partial recovery data.")
+            _results(state, cap)
         else:
             st.info("No saved collar scan yet.")
         return
     if _home_job_busy():
         if cached:
-            _results(cached)
+            _results(cached, cap)
         return
     universe, expiry = _universe("collar_expiry")
     if not universe:
         if cached:
-            _results(cached)
+            _results(cached, cap)
         return
-    key = (_scope(access, [], expiry), market_session.session_day())
-    st.caption("Scan progress is saved every 2 minutes; matching interrupted scans resume automatically.")
-    refresh = st.button("Refresh collar scan", key="collar_refresh", disabled=not opened)
+    key = (_scope(access, [], expiry), market_session.session_day(), cap)
+    refresh = st.button("Refresh / resume collar scan", key="collar_refresh", disabled=not opened)
     if force or (opened and (refresh or not state or state["key"] != key)):
         lots = {i.entry.symbol:int(i.entry.lots[expiry]) for i in scan._universe_rows(universe,expiry) if i.entry.lots[expiry] > 0}
         if not lots:
             st.info("No eligible monthly stock lots.")
             return
-        state = dict(key=key, expiry=expiry, lots=lots, symbols=sorted(lots), count=len(lots),
-                     index=0, rows=[], errors=0, epoch=None, running=True, force=force, error="", at="Pending")
-        ident = cp.identity(access, market_session.session_day(), {"expiry":expiry}, lots, force=force)
-        state["checkpoint_id"] = ident
-        state["checkpoint_writer"] = cp.Writer("collar", ident)
-        previous = cp.read("collar", ident)
-        if previous and previous.get("count") == len(lots) and previous.get("expiry") == expiry:
-            index = previous.get("index")
-            rows = previous.get("rows")
-            if (type(index) is int and 0 <= index <= len(lots) and isinstance(rows,list)
-                    and all(isinstance(row,dict) and row.get("symbol") in state["symbols"][:index] for row in rows)):
-                state.update({k:previous[k] for k in ("index","rows","errors","at","epoch","expiry_date") if k in previous})
-                if index == len(lots):
-                    state["running"] = False
-                st.info(f"Recovered {index}/{len(lots)} previously scanned stocks.")
+        ident = cp.identity(access, market_session.session_day(), {"expiry":expiry,"cap_rupees":cap}, lots, force=force)
+        state = dict(key=key, expiry=expiry, lots=lots, all_symbols=sorted(lots), symbols=[], count=0,
+                     cap_rupees=cap, cash={}, cash_index=0, stage="cash",
+                     index=0, rows=[], errors=0, over_cap=0, epoch=None, expiry_date=None,
+                     running=True, force=force, error="", at="Pending", checkpoint_id=ident,
+                     checkpoint_writer=cp.Writer("collar", ident))
+        if _restore_checkpoint(state, cp.read("collar", ident)):
+            st.info(f"Recovered {state['cash_index']} stock prices checked and {state['index']}/{state['count']} eligible contracts scanned.")
         st.session_state[STATE] = state
     _progress()
