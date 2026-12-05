@@ -66,7 +66,6 @@ def collect(access, available, filters, key, cancel, report, *, force=False, che
         raise FyersDataError("No verified instruments for this expiry.")
     writer = cp.Writer("home", checkpoint_id)
     restored = cp.read("home", checkpoint_id) if checkpoint_id else None
-    check()
     if restored and cp.restore_home(snap, restored, symbols):
         report(0, f"Resuming saved scan · {len(snap['attempted'])} option chains restored")
     def save(*, force=False):
@@ -84,6 +83,7 @@ def collect(access, available, filters, key, cancel, report, *, force=False, che
 def _collect_remaining(access, available, cancel, report, check, snap, symbols,
                        today, s, fetch_cash_quotes, save):
     if snap.get("complete") and len(snap["cash"]) == len(symbols) and not s.automatic_work_pending(available,snap):
+        check()
         report(100, "Restored completed scan · ready to accept")
         return snap
     snap["complete"] = False
@@ -123,6 +123,7 @@ def _collect_remaining(access, available, cancel, report, check, snap, symbols,
             # parsed chain cannot be treated as a successful refresh.
             if symbol not in snap["calls"] and symbol not in snap["straddles"]:
                 raise FyersDataError("An eligible option chain returned no usable quotes. Previous data retained.")
+            snap.setdefault("chain_times", {})[symbol] = datetime.now(IST).isoformat(timespec="seconds")
             save()
             report(20 + 70 * len(snap["attempted"]) // max(1,total),
                    f"Option chains {len(snap['attempted'])}/{total}")
