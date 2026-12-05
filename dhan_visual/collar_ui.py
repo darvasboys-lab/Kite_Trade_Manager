@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from . import market_session
+from . import market_session, scan_checkpoint as cp
 from . import selective_scan as scan
 from . import current_positions_ui as ui
 from .fyers_ui import connected_fyers, _scope
@@ -17,6 +17,15 @@ from .collar import collar_combinations, fetch_collar_chain, trend_for
 COLLAR_PAGE = "Bullish Collar"
 STATE = "ccs_collar_scan_v1"
 CACHE = "collar-v1"
+
+
+def _checkpoint(state, *, force=False):
+    writer = state.get("checkpoint_writer")
+    if writer is None:
+        return
+    payload = {k: state.get(k) for k in ("expiry","at","index","count","rows","errors","epoch","expiry_date")}
+    if not writer.save(payload, force=force):
+        st.warning("Collar recovery checkpoint could not be saved.")
 
 
 def _fmt(v):
@@ -159,6 +168,7 @@ def _progress():
                 state["errors"] += 1
             state["index"] += 1
             state["at"] = scan._stamp()
+            _checkpoint(state)
             if state["index"] == state["count"]:
                 state["running"] = False
                 if state["errors"] == state["count"]:
@@ -167,16 +177,21 @@ def _progress():
                     payload = {k: state[k] for k in ("expiry","at","index","count","rows","errors")}
                     if not _save_saved(CACHE, payload):
                         state["error"] = "Snapshot could not be saved."
+                    else:
+                        cp.clear("collar", state.get("checkpoint_id"))
         except FyersDataError as exc:
             state["running"] = False
             state["error"] = str(exc)
         except Exception:
             state["running"] = False
             state["error"] = "Unexpected collar scan error; previous snapshot retained."
+    if not state["running"] and state["index"] < state["count"]:
+        _checkpoint(state, force=True)
     st.progress(state["index"]/max(1,state["count"]), text=f'{state["index"]}/{state["count"]} stocks scanned')
     if state["running"]:
         if st.button("Pause collar scan", key="collar_pause"):
             state["running"] = False
+            _checkpoint(state, force=True)
             st.rerun(scope="fragment")
     elif active and state["index"] < state["count"] and (state["force"] or market_session.is_refresh_open()):
         if st.button("Resume collar scan", key="collar_resume"):
@@ -225,6 +240,7 @@ def render_collar():
             _results(cached)
         return
     key = (_scope(access, [], expiry), market_session.session_day())
+    st.caption("Scan progress is saved every 2 minutes; matching interrupted scans resume automatically.")
     refresh = st.button("Refresh collar scan", key="collar_refresh", disabled=not opened)
     if force or (opened and (refresh or not state or state["key"] != key)):
         lots = {i.entry.symbol:int(i.entry.lots[expiry]) for i in scan._universe_rows(universe,expiry) if i.entry.lots[expiry] > 0}
@@ -233,5 +249,18 @@ def render_collar():
             return
         state = dict(key=key, expiry=expiry, lots=lots, symbols=sorted(lots), count=len(lots),
                      index=0, rows=[], errors=0, epoch=None, running=True, force=force, error="", at="Pending")
+        ident = cp.identity(access, market_session.session_day(), {"expiry":expiry}, lots, force=force)
+        state["checkpoint_id"] = ident
+        state["checkpoint_writer"] = cp.Writer("collar", ident)
+        previous = cp.read("collar", ident)
+        if previous and previous.get("count") == len(lots) and previous.get("expiry") == expiry:
+            index = previous.get("index")
+            rows = previous.get("rows")
+            if (type(index) is int and 0 <= index <= len(lots) and isinstance(rows,list)
+                    and all(isinstance(row,dict) and row.get("symbol") in state["symbols"][:index] for row in rows)):
+                state.update({k:previous[k] for k in ("index","rows","errors","at","epoch","expiry_date") if k in previous})
+                if index == len(lots):
+                    state["running"] = False
+                st.info(f"Recovered {index}/{len(lots)} previously scanned stocks.")
         st.session_state[STATE] = state
     _progress()
