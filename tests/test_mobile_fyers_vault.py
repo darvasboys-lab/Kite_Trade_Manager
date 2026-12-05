@@ -61,3 +61,31 @@ class MobileFyersVaultTests(unittest.TestCase):
         self.path.write_bytes(raw[:-12] + b"X" * 12)
         with self.assertRaises(VaultError):
             MobileVault.unlock(self.password, self.path)
+
+    def test_redirect_preference_and_callback_token_across_tabs(self):
+        origin = MobileVault.create(self.password, self.app, self.secret, self.path)
+        self.assertIsNone(origin.redirect_mode())
+        origin.save_redirect_mode("local")
+        callback = MobileVault.unlock(self.password, self.path)
+        self.assertEqual(callback.redirect_mode(), "local")
+        self.assertIsNone(origin.access())
+        token = FyersAccess(self.app, "synthetic-callback-token",
+                            datetime.now(timezone.utc) + timedelta(hours=1))
+        callback.save_access(token, self.secret)
+        self.assertEqual(origin.refresh_access(), token)
+        self.assertEqual(origin.access(), token)
+        self.assertEqual(origin.redirect_mode(), "local")
+        origin.save_redirect_mode("website")
+        self.assertEqual(MobileVault.unlock(self.password, self.path).redirect_mode(), "website")
+        with self.assertRaises(VaultError):
+            origin.save_redirect_mode("untrusted")
+
+    def test_refresh_rejects_changed_credentials_and_deleted_vault(self):
+        origin = MobileVault.create(self.password, self.app, self.secret, self.path)
+        other = MobileVault.unlock(self.password, self.path)
+        other.save_credentials(self.app, "changed-secret-for-test")
+        self.assertIsNone(origin.refresh_access())
+        self.assertEqual(origin.credentials(), (self.app, self.secret))
+        other.forget()
+        self.assertIsNone(origin.refresh_access())
+        self.assertFalse(self.path.exists())

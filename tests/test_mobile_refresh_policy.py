@@ -58,7 +58,7 @@ class RefreshPolicyTests(unittest.TestCase):
     def test_begin_limits_worker_universe_and_force_full(self):
         from dhan_visual import mobile_refresh_ui as ui
         saved=baseline()
-        universe=[SimpleNamespace(entry=SimpleNamespace(symbol=r["Stock"])) for r in saved["rows"]]
+        universe=[SimpleNamespace(entry=SimpleNamespace(symbol=r["Stock"],lots={FILTERS["expiry"]:100})) for r in saved["rows"]]
         for force,count in [(False,20),(True,30)]:
             state={}
             with patch.object(ui.st,"session_state",state), \
@@ -66,9 +66,10 @@ class RefreshPolicyTests(unittest.TestCase):
                  patch.object(ui.market_session,"is_refresh_open",return_value=True), \
                  patch.object(ui.market_session,"session_day",return_value="2026-11-30"), \
                  patch.object(ui,"_scope",return_value="key"), \
+                 patch.object(ui.cp,"read",return_value=None), \
                  patch("dhan_visual.selective_scan._universe_rows",return_value=universe), \
                  patch.object(ui,"start",return_value={ "future":object() }) as start:
-                ui.begin(object(),universe,FILTERS,force_full=force)
+                ui.begin(SimpleNamespace(app_id="TEST1234-100"),universe,FILTERS,force_full=force)
                 actual=start.call_args.args[1]
                 self.assertEqual(len(actual),count)
                 self.assertEqual(set(x.entry.symbol for x in actual),

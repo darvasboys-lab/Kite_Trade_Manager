@@ -133,7 +133,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button { background:var(--atm-bg) !important; color:var(--blue) !important; }
 [class*="st-key-ccs_ios_tiles_"] [data-testid="stColumn"]:nth-child(2) [data-testid="stPopover"] button p { color:var(--blue) !important; }
 .st-key-ccs_ios_dock { position:fixed !important; z-index:1000; bottom:0; left:0; right:0; padding:8px 4px max(12px,env(safe-area-inset-bottom)); background:var(--surface); border-top:1px solid var(--border); }
-.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(6,minmax(0,1fr)); gap:0 !important; }
+.st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] { display:grid !important; grid-template-columns:repeat(7,minmax(0,1fr)); gap:0 !important; }
 .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width:0 !important; width:100% !important; }
 .st-key-ccs_ios_dock button { min-height:52px !important; padding:4px 0 !important; border:0 !important; border-radius:9px !important; background:transparent !important; color:var(--muted) !important; }
 .st-key-ccs_ios_dock button[kind="primary"] { background:var(--tint) !important; color:var(--text) !important; }
@@ -364,7 +364,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
    padding:6px 5px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
  }
  .block-container .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
-   display:grid !important; grid-template-columns:repeat(6,minmax(0,1fr)); gap:2px !important;
+   display:grid !important; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px !important;
  }
  .block-container .st-key-ccs_ios_dock button {
    width:100% !important; height:auto !important; min-height:52px !important;
@@ -554,7 +554,7 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 }
 .stApp .st-key-ccs_ios_dock [data-testid="stHorizontalBlock"] {
   display:grid !important;
-  grid-template-columns:repeat(6,minmax(0,1fr)) !important;
+  grid-template-columns:repeat(7,minmax(0,1fr)) !important;
   gap:2px !important;
 }
 .stApp .st-key-ccs_ios_dock :is([data-testid="stColumn"],[data-testid="stButton"],[data-testid="stLinkButton"],[data-testid="stElementContainer"]) {
@@ -598,22 +598,21 @@ button:focus-visible,a:focus-visible { outline:2px solid var(--accent) !importan
 }
 .stApp .st-key-ccs_ios_dock :is(button,a) p {
   display:block !important; width:100% !important; min-width:0 !important;
-  font-size:clamp(9px,2.65vw,12px) !important; line-height:1.15 !important;
+  font-size:clamp(8px,2.15vw,10px) !important; line-height:1.15 !important;
   font-weight:550 !important; margin:0 !important; padding:0 !important;
   white-space:nowrap !important; overflow-wrap:normal !important;
   word-break:normal !important; text-align:center !important;
   color:inherit !important;
 }
-/* At very narrow widths only the longest labels may wrap, with a fixed
-   two-line label area so icons remain aligned. */
+/* Seven destinations stay in one row even on narrow phones. */
 @media (max-width:340px) {
   .stApp .st-key-ccs_ios_dock :is(button,a) p {
-    white-space:normal !important; overflow-wrap:normal !important;
-    min-height:2.3em; display:flex !important; align-items:center;
-    justify-content:center;
+    font-size:8px !important; white-space:nowrap !important;
+    overflow-wrap:normal !important;
   }
-  .stApp .st-key-ccs_ios_dock [data-testid="stButton"] button {
-    height:64px !important; min-height:64px !important;
+  .stApp .st-key-ccs_ios_dock :is(button,a) [data-testid="stIconMaterial"] {
+    width:19px !important; height:19px !important;
+    font-size:19px !important; line-height:19px !important;
   }
 }
 

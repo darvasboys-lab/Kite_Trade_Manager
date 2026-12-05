@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 from .ce_eod_remote import IST
 from .mobile_refresh import JOB, start
-from . import market_session
+from . import market_session, scan_checkpoint as cp
 from .ce_ranking import rank_ce
 from .mobile_refresh_policy import refresh_targets, merge_refresh
 from .workspace_ui import load_workspace, save_change
@@ -23,7 +23,7 @@ def payload_for(snapshot, frame):
     rows = json.loads(frame.to_json(orient="records"))
     for row in rows:
         symbol = row["Stock"]
-        row["quote_at"] = snapshot["completed_at"]
+        row["quote_at"] = snapshot.get("chain_times", {}).get(symbol, snapshot["completed_at"])
         call = snapshot["calls"].get(symbol)
         atm = snapshot["straddles"].get(symbol)
         levels = snapshot["levels"].get(symbol)
@@ -111,6 +111,9 @@ def publish_candidate(candidate, universe, *, initial=False):
     if not save_change(publish):
         return False
     st.session_state[STATE] = candidate
+    job = st.session_state.get(JOB) or {}
+    if job.get("checkpoint_id"):
+        cp.clear("home", job["checkpoint_id"])
     st.session_state.pop(JOB, None)
     st.session_state.pop(ERROR, None)
     return True
@@ -127,17 +130,25 @@ def begin(access, universe, filters, *, force_full=False, show_all=False, force=
     saved = (load_workspace() or {}).get("snapshot")
     available = _universe_rows(universe, filters["expiry"])
     targets = refresh_targets(saved, filters, market_session.session_day(), force_full=force_full)
+    # A full refresh interrupted after an accepted morning scan must resume
+    # before the normal top-stock refresh policy narrows its universe.
+    if targets is not None:
+        lots = {item.entry.symbol:item.entry.lots[filters["expiry"]] for item in available}
+        full_id = cp.identity(access, market_session.session_day(), filters, lots,
+                              force=force, base=(saved or {}).get("saved_at"))
+        if cp.read("home",full_id) is not None:
+            targets = None
     if targets is not None:
         selected = [item for item in available if item.entry.symbol in targets]
         if set(item.entry.symbol for item in selected) != set(targets):
             targets = None
         else:
             available = selected
-    job = start(access, available, filters, _scope(access, [], filters["expiry"]), **({"force":True} if force else {}))
+    job = start(access, available, filters, _scope(access, [], filters["expiry"]), force=force, base_stamp=(saved or {}).get("saved_at"))
     if job is None:
         st.session_state[ERROR] = "Another refresh is running. Retry when it finishes."
         return
-    job["started_at"] = time.monotonic()
+    job.setdefault("started_at", time.monotonic())
     job["refresh_targets"] = targets
     job["base_stamp"] = (saved or {}).get("saved_at")
     job["show_all"] = show_all
@@ -166,11 +177,12 @@ def refresh_panel(universe, shown, filters):
             st.rerun(scope="app")
         return
     if not future.done():
+        st.caption("Recovery checkpoint every 2 minutes · completed requests are reusable on reconnect.")
         percent, stage = job["progress"]
         elapsed = max(0, int(time.monotonic() - job.get("started_at", time.monotonic())))
         scope = f"Top {len(job['refresh_targets'])} stocks" if job.get("refresh_targets") is not None else "Full scan"
         render_saved_summary(shown, filters, status=f"{scope} · {stage}", progress=min(percent, 99), elapsed=elapsed)
-        if st.button("Cancel refresh", key="ccs_cancel_refresh"):
+        if st.button("Pause refresh", key="ccs_cancel_refresh"):
             job["cancel"].set()
         return
     try:
@@ -182,7 +194,7 @@ def refresh_panel(universe, shown, filters):
     except Exception as exc:
         from .fyers_readonly import FyersDataError
         msg = str(exc) if isinstance(exc,FyersDataError) else "Refresh incomplete or cancelled."
-        st.session_state[ERROR] = msg + " Last saved results kept."
+        st.session_state[ERROR] = msg + " Last saved results and recovery checkpoint kept. Tap Retry refresh to resume matching scan."
         st.session_state.pop(JOB,None)
         st.rerun(scope="app")
         return
@@ -203,6 +215,8 @@ def refresh_panel(universe, shown, filters):
                 st.session_state["ccs_show_all_results"] = bool(job.get("show_all"))
                 st.rerun(scope="app")
         if st.button("Keep old data", key="ccs_discard_refresh"):
+            if job.get("checkpoint_id"):
+                cp.clear("home", job["checkpoint_id"])
             st.session_state.pop(JOB,None)
             st.rerun(scope="app")
 

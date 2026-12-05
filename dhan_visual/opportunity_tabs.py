@@ -6,10 +6,10 @@ import tempfile
 from .workspace_store import location
 import pandas as pd
 import streamlit as st
-from . import market_session
+from . import market_session, scan_checkpoint as cp
 from .ce_eod_remote import IST
 from .fyers_ui import connected_fyers,_scope
-from .fyers_readonly import FyersDataError,fetch_insurance,resolve_expiry_timestamp
+from .fyers_readonly import FyersDataError,FyersInsurance,fetch_insurance,resolve_expiry_timestamp
 from .screener import choose_expiry,expiry_options
 from . import selective_scan as scan
 from . import current_positions_ui as ui
@@ -41,7 +41,7 @@ def _cache_path(kind):
 def _read_saved(kind):
     try:
         path = _cache_path(kind)
-        if path.stat().st_size > 4_000_000:
+        if path.stat().st_size > (cp.MAX_BYTES if kind == "collar-v1" else 4_000_000):
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("version") != 1 or not isinstance(data.get("rows"), list):
@@ -56,7 +56,10 @@ def _save_saved(kind, data):
     tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(dict(data, version=1), allow_nan=False)
+        payload = json.dumps(dict(data, version=1), allow_nan=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > (cp.MAX_BYTES if kind == "collar-v1" else 4_000_000):
+            st.warning("Local result cache exceeds size limit; recovery data retained.")
+            return False
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
             tmp = f.name
             f.write(payload)
@@ -141,6 +144,16 @@ def _render_insurance_results(state):
     st.download_button("Download all results",pd.DataFrame(rows).to_csv(index=False),file_name="ccs-cheap-insurance.csv",key="ccs_insurance_csv")
 
 
+def _insurance_checkpoint(state, *, force=False):
+    writer=state.get("checkpoint_writer")
+    if writer is not None:
+        payload=dict(expiry=state["expiry"], index=state["index"],
+                     count=len(state["lots"]), at=state["at"], epoch=state["epoch"],
+                     results={k:cp.pack_record(v) for k,v in state["results"].items()})
+        if not writer.save(payload, force=force):
+            st.warning("Insurance recovery checkpoint could not be saved.")
+
+
 @st.fragment(run_every="3s")
 def _insurance_progress():
     state=st.session_state.get(INSURANCE_STATE)
@@ -163,11 +176,13 @@ def _insurance_progress():
                     state["results"][symbol]=row
                 state["index"]+=1
                 state["at"]=scan._stamp()
+                _insurance_checkpoint(state)
             if state["index"]>=len(state["symbols"]):
                 state["running"]=False
                 if state["results"]:
-                    _save_saved("insurance", dict(rows=insurance_rows(state["results"],state["lots"]),
-                        count=len(state["lots"]),index=state["index"],expiry=state["expiry"],at=state["at"],error=""))
+                    if _save_saved("insurance", dict(rows=insurance_rows(state["results"],state["lots"]),
+                        count=len(state["lots"]),index=state["index"],expiry=state["expiry"],at=state["at"],error="")):
+                        cp.clear("insurance", state.get("checkpoint_id"))
                 else:
                     state["error"]="No usable ATM put quotes; previous data retained."
         except FyersDataError as exc:
@@ -178,9 +193,12 @@ def _insurance_progress():
             state["running"]=False
     elif state["running"]:
         state["running"]=False
+    if not state["running"] and state["index"]<len(state["symbols"]):
+        _insurance_checkpoint(state, force=True)
     if state["running"]:
         if st.button("Pause scan",key="ccs_insurance_pause"):
             state["running"]=False
+            _insurance_checkpoint(state, force=True)
             st.rerun(scope="fragment")
     elif access and state["index"]<len(state["symbols"]) and state["key"]==(_scope(access,[],state["expiry"]),market_session.session_day()):
         if st.button("Resume scan",key="ccs_insurance_resume"):
@@ -229,6 +247,7 @@ def render_insurance():
             _render_insurance_results(cached)
         return
     key=(_scope(access,[],expiry),market_session.session_day())
+    st.caption("Scan progress is saved every 2 minutes; matching interrupted scans resume automatically.")
     refresh=st.button("Refresh all ATM puts",key="ccs_insurance_refresh",disabled=not opened,use_container_width=True)
     if force or (opened and (refresh or not saved or saved["key"]!=key)):
         lots={i.entry.symbol:i.entry.lots[expiry] for i in scan._universe_rows(universe,expiry)}
@@ -238,6 +257,23 @@ def render_insurance():
                 _render_insurance_results(cached)
             return
         saved=dict(key=key,expiry=expiry,lots=lots,symbols=sorted(lots),index=0,results={},epoch=None,running=True,error="",at="",force=force)
+        ident=cp.identity(access, market_session.session_day(), {"expiry":expiry}, lots, force=force)
+        saved["checkpoint_id"]=ident
+        saved["checkpoint_writer"]=cp.Writer("insurance",ident)
+        previous=cp.read("insurance",ident)
+        if previous and previous.get("expiry")==expiry and previous.get("count")==len(lots):
+            try:
+                index=previous["index"]
+                if type(index) is not int or not 0<=index<len(lots):
+                    raise ValueError("Invalid insurance progress")
+                results={k:cp.unpack_record(FyersInsurance,v,("strike","underlying_ltp","put_ltp","premium_pct","ask"))
+                         for k,v in previous["results"].items()}
+                if not set(results)<=set(saved["symbols"][:index]) or any(v.symbol!=k or v.expiry!=expiry for k,v in results.items()):
+                    raise ValueError("Invalid insurance quote scope")
+                saved.update(index=index, results=results, at=previous["at"], epoch=previous["epoch"])
+                st.info(f"Recovered {index}/{len(lots)} previously scanned stocks.")
+            except (KeyError,TypeError,ValueError,ArithmeticError,AttributeError):
+                pass
         st.session_state[INSURANCE_STATE]=saved
     _insurance_progress()
 

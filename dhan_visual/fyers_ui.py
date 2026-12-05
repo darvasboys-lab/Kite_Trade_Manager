@@ -39,7 +39,7 @@ def connected_fyers() -> FyersAccess | None:
     access = None
     if sys.platform != "win32" and isinstance(vault, MobileVault):
         try:
-            access = vault.access()
+            access = vault.access() or vault.refresh_access()
         except (VaultError, FyersDataError):
             pass
     if access is None or not access.valid():
@@ -170,6 +170,10 @@ document.getElementById('copy').addEventListener('click',async()=>{
             st.session_state["_fyers_session_note"] = "FYERS verified and saved. No token copying required."
         except (FyersDataError, VaultError):
             st.session_state["_fyers_session_note"] = "FYERS verified for this session; secure storage unavailable."
+        reset_fyers_login_attempt(st.session_state)
+        st.session_state.pop("ccs_home_fyers_unlock", None)
+        st.session_state["fno_fyers_select_on_next_run"] = True
+        st.session_state["ccs_selective_page"] = "◎ OTM CE Home"
         st.success(st.session_state["_fyers_session_note"])
     except (FyersDataError, VaultError) as exc:
         _render_fyers_return_recovery(str(exc))
