@@ -130,6 +130,14 @@ def begin(access, universe, filters, *, force_full=False, show_all=False, force=
     saved = (load_workspace() or {}).get("snapshot")
     available = _universe_rows(universe, filters["expiry"])
     targets = refresh_targets(saved, filters, market_session.session_day(), force_full=force_full)
+    # A full refresh interrupted after an accepted morning scan must resume
+    # before the normal top-stock refresh policy narrows its universe.
+    if targets is not None:
+        lots = {item.entry.symbol:item.entry.lots[filters["expiry"]] for item in available}
+        full_id = cp.identity(access, market_session.session_day(), filters, lots,
+                              force=force, base=(saved or {}).get("saved_at"))
+        if cp.read("home",full_id) is not None:
+            targets = None
     if targets is not None:
         selected = [item for item in available if item.entry.symbol in targets]
         if set(item.entry.symbol for item in selected) != set(targets):
