@@ -110,6 +110,7 @@ def pack_home(snap):
         cash_at=snap["cash_at"], options_at=snap["options_at"],
         epoch=snap["epoch"], levels_day=snap["levels_day"],
         complete=bool(snap.get("complete")), completed_at=snap.get("completed_at"),
+        chain_times=snap.get("chain_times", {}),
     )
 
 
@@ -142,7 +143,13 @@ def restore_home(snap, data, symbols):
             from datetime import datetime
             if datetime.fromisoformat(completed_at).date().isoformat() != snap["scan_day"]:
                 return False
-        snap.update(records, attempted=set(records["calls"]) | set(records["straddles"]),
+        from datetime import datetime
+        chain_times = data.get("chain_times", {})
+        if not isinstance(chain_times,dict) or not set(chain_times) <= allowed:
+            return False
+        if any(datetime.fromisoformat(v).tzinfo is None for v in chain_times.values()):
+            return False
+        snap.update(records, chain_times=chain_times, attempted=set(records["calls"]) | set(records["straddles"]),
                     history_attempted=set(records["levels"]), epoch=epoch,
                     cash_at=data["cash_at"], options_at=data["options_at"],
                     levels_day=data["levels_day"], complete=complete, completed_at=completed_at)
