@@ -607,58 +607,72 @@ def render_home_fyers_unlock():
     local = _local_callback_allowed()
     if state.get("ccs_home_login_error"):
         st.error(state["ccs_home_login_error"])
-        st.caption("Paste the correct URL from this login, or start fresh below.")
+    st.caption("Choose the exact Redirect URL saved in your FYERS API app. OTP/PIN success alone does not connect CCS.")
+    modes = ["local", "website"] if local else ["website"]
+    saved_mode = vault.redirect_mode()
+    preferred = saved_mode if saved_mode in modes else modes[0]
+    mode = st.radio("Registered FYERS redirect", modes, index=modes.index(preferred),
+                    format_func=lambda v: "Automatic CCS return" if v == "local" else "FYERS website / manual copy",
+                    key="ccs_home_redirect_choice")
+    if mode != state.get("ccs_home_active_redirect"):
+        reset_fyers_login_attempt(state)
+        state["ccs_home_active_redirect"] = mode
+    if mode != saved_mode and (local or saved_mode is None):
+        try:
+            vault.save_redirect_mode(mode)
+        except VaultError:
+            st.warning("Could not remember redirect preference; this login can still be attempted.")
+    from .fyers_readonly import REDIRECT_URI
+    target = oauth.CALLBACK if mode == "local" else REDIRECT_URI
+    st.caption("Registered Redirect URL must be exactly:")
+    st.code(target, language=None)
+    st.markdown("[Open FYERS API app settings](https://fyers.in/web/api-dashboard/user-apps)")
     if st.button("Restart authorization · fresh login", key="ccs_home_fyers_restart",
                  use_container_width=True):
         reset_fyers_login_attempt(state)
         st.rerun()
-    if local:
+    st.caption("If FYERS shows Oops / URL mismatch or stops after PIN, return here, check the registered URL above, then restart. Do not paste a login-page URL.")
+    if mode == "local":
         try:
             pending, url = oauth.prepare(credentials, vault, state.get("_fyers_local_state"))
             state["_fyers_local_state"] = pending
             st.link_button("Authorize FYERS", url, type="primary", use_container_width=True)
-            st.caption("Complete FYERS sign-in. Its local redirect opens CCS Home automatically.")
+            st.caption("Complete OTP and PIN in Chrome. On successful redirect, CCS verifies and saves your token automatically. No URL copying required.")
+            if st.button("Check connection after login", key="ccs_home_check_login", use_container_width=True):
+                if vault.refresh_access():
+                    finish(vault.access(), "FYERS token restored from successful browser return.")
+                st.warning("No completed callback yet. Open the returned CCS tab or restart authorization.")
+            with st.expander("Login link not opening?"):
+                st.code(url, language=None)
+                st.caption("Open this login link in a normal Chrome tab on this same device.")
         except FyersDataError as exc:
             st.warning(str(exc))
-    if local:
-        try:
-            copy_state, copy_login = oauth.prepare(
-                credentials, vault, state.get("ccs_home_copy_state"), copy_return=True)
-            state["ccs_home_copy_state"] = copy_state
-            st.link_button("Authorize FYERS · Copy URL after login", copy_login,
-                           use_container_width=True)
-            st.caption("After login, tap Copy authorization URL on the returned CCS page. Then switch back here.")
-        except FyersDataError as exc:
-            st.warning(str(exc))
-    with st.expander("Use FYERS website redirect instead", expanded=not local):
-        if not local:
-            st.caption("Automatic return requires CCS at its configured local callback address.")
-        manual = state.get("ccs_home_manual_state")
-        if not manual:
-            manual = new_state()
-            state["ccs_home_manual_state"] = manual
-        st.link_button("Open FYERS login", authorization_url(credentials[0], manual),
-                       use_container_width=True)
-        st.caption("On the FYERS-owned redirect page, copy the full address from the browser address bar.")
+        return
+
+    manual = state.get("ccs_home_manual_state")
+    if not manual:
+        manual = new_state()
+        state["ccs_home_manual_state"] = manual
+    login_url = authorization_url(credentials[0], manual)
+    st.link_button("Authorize FYERS", login_url, type="primary", use_container_width=True)
+    st.caption("After OTP/PIN, copy the full address from the returned FYERS page in Chrome. It must contain auth_code and state. Keep this CCS tab open.")
+    with st.expander("Login link not opening?"):
+        st.code(login_url, language=None)
     with st.form("ccs_home_fyers_return", clear_on_submit=True):
         redirected = st.text_input("Paste full FYERS redirect URL", type="password",
                                    autocomplete="off", placeholder="Paste copied authorization URL here")
         connect = st.form_submit_button("Connect FYERS", type="primary",
                                         use_container_width=True)
     if connect:
+        if not redirected.strip():
+            st.warning("No return URL entered. Use Restart authorization if FYERS did not return a URL.")
+            return
         try:
-            if redirected.strip().startswith(oauth.CALLBACK):
-                access, returned_vault, _ = oauth.consume_copy_url(
-                    redirected, state.get("ccs_home_copy_state"), allow=local)
-                if returned_vault is not vault:
-                    raise FyersDataError("FYERS vault changed. Start a new login.")
-            else:
-                manual = state.get("ccs_home_manual_state")
-                code = parse_authorization_return(redirected, manual)
-                state.pop("ccs_home_manual_state", None)
-                access = exchange_code(credentials[0], credentials[1], code)
-                if "TCS" not in fetch_cash_quotes(access, ["TCS"]):
-                    raise FyersDataError("FYERS market-data verification failed. Sign in again.")
+            code = parse_authorization_return(redirected, manual)
+            state.pop("ccs_home_manual_state", None)
+            access = exchange_code(credentials[0], credentials[1], code)
+            if "TCS" not in fetch_cash_quotes(access, ["TCS"]):
+                raise FyersDataError("FYERS market-data verification failed. Sign in again.")
             try:
                 vault.save_access(access, credentials[1])
                 note = "FYERS verified and saved."
@@ -666,7 +680,8 @@ def render_home_fyers_unlock():
                 note = "FYERS verified for this session; secure storage unavailable."
             finish(access, note)
         except (FyersDataError, VaultError) as exc:
-            state["ccs_home_login_error"] = str(exc)
+            reset_fyers_login_attempt(state)
+            state["ccs_home_login_error"] = str(exc) + " A fresh login link is available below."
             st.rerun()
 
 
