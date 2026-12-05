@@ -202,7 +202,9 @@ def _results(data, cap):
                                     for k in frame.columns if k not in ("Stock", "Trend", "Lot")})
     selected = st.selectbox("View strike ladder and payoff", [s["symbol"] for s, _ in matches], key="collar_detail")
     stock, eligible = next(item for item in matches if item[0]["symbol"] == selected)
-    if stock.get("quote_at"):\n        st.caption("Quote captured " + stock["quote_at"])\n    st.caption("Daily EMA 10 / 20 / 50 / 200: " + " / ".join(_fmt(stock[k]) for k in ("ema10","ema20","ema50","ema200"))
+    if stock.get("quote_at"):
+        st.caption("Quote captured " + stock["quote_at"])
+    st.caption("Daily EMA 10 / 20 / 50 / 200: " + " / ".join(_fmt(stock[k]) for k in ("ema10","ema20","ema50","ema200"))
                + " · Monthly R1 " + _fmt(stock["r1"]) + " · Daily bars through " + stock["levels_at"])
     # The full valid ladder is available for the selected symbol, independent of
     # optional display filters; anomalous books remain excluded.
